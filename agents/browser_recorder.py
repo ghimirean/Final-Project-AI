@@ -22,8 +22,8 @@ The result has the same shape as AnswerRecorder.stop(): {"audio", "video",
 "errors"} with "speech: ..." / "vision: ..." errors, plus "created" (the files
 written, the only ones the delete-after-analysis policy may delete).
 
-ffmpeg: the system's ffmpeg if it is on the PATH (the Docker image installs
-it), otherwise the one bundled with the imageio-ffmpeg package.
+ffmpeg: the system's ffmpeg if it is on the PATH (e.g. brew install ffmpeg),
+otherwise the one bundled with the imageio-ffmpeg package.
 """
 import base64
 import binascii

@@ -53,7 +53,7 @@ def page_text(at):
     (f"No such file: '{SESSION_PATH}'", "No such file: '[server file]'"),
     ("speech: /private/var/x/rec/q1.webm: Invalid data", "speech: [server file] Invalid data"),
     ("in C:\\Users\\x\\output\\brief.json now", "in [server file] now"),
-    ("see https://huggingface.co/spaces/x and http://localhost:8501/", None),     # URLs stay
+    ("see https://example.trycloudflare.com/x and http://localhost:8501/", None),  # URLs stay
     ("120-160 words per minute, 3/4 of answers, a lone / here", None),          # not paths
 ])
 def test_hide_paths(text, expected):

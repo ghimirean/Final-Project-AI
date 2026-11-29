@@ -1,5 +1,6 @@
-"""Downloads and loads every model INTERVAI uses, so a server never has to
-download anything while a visitor waits. The Docker image runs it at build time.
+"""Downloads and loads every model INTERVAI uses, so the computer serving the web
+demo never has to download anything while a visitor waits. Run it once on the
+demo laptop before the demo.
 
     python scripts/download_models.py           # download + load all models
     python scripts/download_models.py --check   # only load them; fail if one is missing (no downloads)
