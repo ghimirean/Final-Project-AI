@@ -106,7 +106,9 @@ def record_answer(number, recordings_dir, wait_for_enter, say, max_seconds=MAX_A
 # killed terminal), so its recordings are deleted then. Folders without the
 # marker (kept with "Keep my recordings" / --keep-recordings) are never touched.
 IN_PROGRESS_MARKER = ".in_progress"
-RECORDING_FILE = re.compile(r"q\d+\.(?:wav|avi)")     # the only files ever deleted from such a folder
+# the only files ever deleted from such a folder: Agent 4's recordings, and the browser's
+# original before it is converted (agents/browser_recorder.py)
+RECORDING_FILE = re.compile(r"q\d+\.(?:wav|avi|webm|mp4|mov|ogg|m4a|upload)")
 
 
 def mark_recording_started(recordings_dir):

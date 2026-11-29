@@ -25,6 +25,8 @@ from interview_questions import BriefError  # noqa: E402
 from interview_recorder import AnswerRecorder, new_recordings_dir  # noqa: E402
 from interview_results import RESULTS_FILENAME, remove_old_results  # noqa: E402
 from scorecard import make_scorecard, remove_old_scorecard  # noqa: E402
+import browser_recorder  # noqa: E402
+import web_session  # noqa: E402
 
 BRIEF_NAME = "interview_brief.json"
 
@@ -33,7 +35,10 @@ BRIEF_NAME = "interview_brief.json"
 
 def output_dir():
     """Where the brief is: output/ (like the rest of INTERVAI), or the folder
-    in INTERVAI_OUTPUT_DIR (the tests use a temp folder)."""
+    in INTERVAI_OUTPUT_DIR (the tests use a temp folder). On the web
+    (INTERVAI_WEB=1) the visitor's own temporary folder (agents/web_session.py)."""
+    if web_session.is_web():
+        return web_session.session_dirs(st.session_state)["output"]
     return os.environ.get("INTERVAI_OUTPUT_DIR") or OUTPUT_DIR
 
 
@@ -44,6 +49,8 @@ def brief_path():
 def recordings_dir():
     """This interview's folder: recordings/<date-time>/ like Agent 4's, under the
     folder in INTERVAI_RECORDINGS_DIR if set (the tests use a temp folder)."""
+    if web_session.is_web():
+        return new_recordings_dir(web_session.session_dirs(st.session_state)["recordings"])
     base = os.environ.get("INTERVAI_RECORDINGS_DIR")
     return new_recordings_dir(base) if base else new_recordings_dir()
 
@@ -188,10 +195,19 @@ def start_page(interview):
     st.subheader(f"Mock interview: {job_line(job)}")
     st.markdown(f"**{len(questions)} questions.** For each one you will start and stop the "
                 "recording yourself, and answer out loud while looking at the camera.")
-    st.info("Your answers (microphone and webcam) are recorded and analysed on this computer "
-            "only. Nothing is uploaded.")
-    keep = st.checkbox("Keep my recordings on this computer", value=False, key="keep_choice",
-                       help="Off: the audio and video are deleted as soon as they are analysed.")
+    if web_session.is_web():
+        st.info("Your answers are recorded by your browser (your camera and microphone) and sent to "
+                "this server only to be analysed. The audio and video are deleted right after the "
+                "analysis; nothing is shared with other visitors or kept.")
+    else:
+        st.info("Your answers (microphone and webcam) are recorded and analysed on this computer "
+                "only. Nothing is uploaded.")
+    if web_session.is_web():                 # a public server never keeps visitors' recordings
+        keep = False
+        st.caption(web_session.PRIVACY_NOTE)
+    else:
+        keep = st.checkbox("Keep my recordings on this computer", value=False, key="keep_choice",
+                           help="Off: the audio and video are deleted as soon as they are analysed.")
     if st.button("Start the interview", type="primary"):
         remove_old_results(output_dir())     # a half-finished run must never show old results
         remove_old_scorecard(output_dir())
@@ -199,6 +215,37 @@ def start_page(interview):
         clean_abandoned_recordings(os.path.dirname(folder), current=folder)   # a crashed or closed run's files
         st.session_state.update(new_session(interview, folder, keep_recordings=keep))
         st.rerun()
+
+
+def store_answer(question, got):
+    """Keeps one recorded answer ({"audio", "video", "errors", "created"}) and moves on to "stopped"."""
+    s = st.session_state
+    s["answers"].append({"id": question["id"], **{k: got[k] for k in ("audio", "video", "errors")}})
+    s["created"] += got.get("created", [])       # the only files the policy may delete
+    s["recorder"], s["phase"] = None, STOPPED
+
+
+def browser_recording(question):
+    """Web: the visitor's own camera and microphone (agents/browser_recorder.py),
+    with an audio-only answer (st.audio_input) if the camera can't be used."""
+    s = st.session_state
+    got = browser_recorder.record_in_browser(f"answer_{question['id']}", MAX_ANSWER_SECONDS)
+    if got["answer"]:
+        with st.spinner("Saving your answer..."):
+            store_answer(question, browser_recorder.save_browser_answer(
+                got["answer"], s["recordings_dir"], question["id"]))
+        st.rerun()
+    if got["error"]:
+        st.warning(f"{md(got['error'], limit=200)} You can answer with audio only below "
+                   "(eye contact and posture are then not measured).")
+    with st.expander("Camera not working? Answer with audio only", expanded=bool(got["error"])):
+        audio = st.audio_input("Record your answer", key=f"audio_{question['id']}")
+        if audio is not None and st.button("Use this audio answer", key=f"use_audio_{question['id']}"):
+            with st.spinner("Saving your answer..."):
+                store_answer(question, browser_recorder.save_audio_only(
+                    audio.getvalue(), s["recordings_dir"], question["id"],
+                    reason="answered with audio only (no camera)"))
+            st.rerun()
 
 
 def question_page():
@@ -212,6 +259,19 @@ def question_page():
     st.caption(f"Question {index + 1} of {len(questions)}")
     st.subheader(md(question["question"], limit=1000))   # Agent 4's template + topics from the posting
 
+    if web_session.is_web():                  # on a server: record in the visitor's browser
+        if phase != STOPPED:
+            browser_recording(question)
+        else:
+            stopped_message(s["answers"][index])
+        if st.button("Finish" if last else "Next question", disabled=phase != STOPPED):
+            if last:
+                s["finished"] = True
+            else:
+                s["index"], s["phase"] = index + 1, READY
+            st.rerun()
+        return
+
     recorder = s.get("recorder")
     if phase == RECORDING:
         if recorder is not None and recorder.recording:
@@ -221,14 +281,7 @@ def question_page():
             st.warning("The recording has ended (time limit reached or no device could record). "
                        "Click **Stop** to continue.")
     elif phase == STOPPED:
-        got = s["answers"][index]
-        problems = device_problems(got["errors"])
-        if got["audio"] or got["video"]:
-            st.success("Answer recorded.")
-        else:
-            st.error("Nothing could be recorded for this question.")
-        for problem in problems:
-            st.caption(problem)
+        stopped_message(s["answers"][index])
 
     enabled = button_states(phase)
     start_col, stop_col, next_col = st.columns(3)
@@ -249,6 +302,16 @@ def question_page():
         else:
             s["index"], s["phase"] = index + 1, READY
         st.rerun()
+
+
+def stopped_message(got):
+    """After a question was recorded: success or nothing, and any device problems."""
+    if got["audio"] or got["video"]:
+        st.success("Answer recorded.")
+    else:
+        st.error("Nothing could be recorded for this question.")
+    for problem in device_problems(got["errors"]):
+        st.caption(problem)
 
 
 def analyse():
@@ -378,6 +441,10 @@ def scorecard(results):
 def interview_again_button():
     if st.button("Interview again"):
         clear_session(st.session_state)
+        st.rerun()
+    if web_session.is_web() and st.button("Delete my data"):
+        clear_session(st.session_state)
+        web_session.delete_session(st.session_state)   # brief, results, scorecard: all gone
         st.rerun()
 
 
