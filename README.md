@@ -1,3 +1,14 @@
+---
+title: INTERVAI
+emoji: 🎤
+colorFrom: indigo
+colorTo: blue
+sdk: docker
+app_port: 7860
+pinned: false
+short_description: Multi-agent AI mock interview practice
+---
+
 # INTERVAI
 
 A multi-agent AI mock interview platform. This README covers **Agent 1
