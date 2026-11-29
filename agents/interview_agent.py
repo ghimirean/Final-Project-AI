@@ -17,6 +17,7 @@ Recording comes first and analysis after, so there is no waiting between questio
 """
 import argparse
 import os
+import re
 import sys
 import threading
 import time
@@ -81,7 +82,7 @@ def record_answer(number, recordings_dir, wait_for_enter, say, max_seconds=MAX_A
 
     threads = [threading.Thread(target=run, args=("audio", audio_path, interview_speech.record_audio, SpeechError)),
                threading.Thread(target=run, args=("video", video_path, interview_vision.record_video, VisionError))]
-    os.makedirs(recordings_dir, exist_ok=True)
+    mark_recording_started(recordings_dir)
     wait_for_enter("Press Enter to start your answer... ")
     say(f"Recording (up to {max_seconds} s). Look at the camera and answer out loud. Press Enter when you are done.")
     for t in threads:
@@ -95,6 +96,59 @@ def record_answer(number, recordings_dir, wait_for_enter, say, max_seconds=MAX_A
     for t in threads:
         t.join()
     return out
+
+
+# ---------- leftover recordings from a crashed or abandoned interview ----------
+# While an interview records, its folder holds a marker file. The marker is
+# removed when the recordings policy runs after the analysis (folder deleted, or
+# kept on purpose). A folder that still has the marker when the next interview
+# starts is from a run that crashed or was abandoned (a closed browser tab, a
+# killed terminal), so its recordings are deleted then. Folders without the
+# marker (kept with "Keep my recordings" / --keep-recordings) are never touched.
+IN_PROGRESS_MARKER = ".in_progress"
+RECORDING_FILE = re.compile(r"q\d+\.(?:wav|avi)")     # the only files ever deleted from such a folder
+
+
+def mark_recording_started(recordings_dir):
+    """Creates this interview's folder (if needed) and its in-progress marker."""
+    os.makedirs(recordings_dir, exist_ok=True)
+    open(os.path.join(recordings_dir, IN_PROGRESS_MARKER), "a").close()
+
+
+def mark_recording_finished(recordings_dir):
+    """Removes the marker once the recordings policy has run."""
+    try:
+        os.remove(os.path.join(recordings_dir, IN_PROGRESS_MARKER))
+    except (FileNotFoundError, TypeError):
+        pass
+
+
+def clean_abandoned_recordings(base=RECORDINGS_DIR, current=None):
+    """Deletes the recordings (q<n>.wav / q<n>.avi) of every folder in `base`
+    that still has the in-progress marker, except `current` (the interview
+    that is starting), then the marker and the folder if it is then empty.
+    Returns the folders cleaned. Never raises: cleaning up must not stop an interview."""
+    cleaned = []
+    try:
+        names = os.listdir(base)
+    except OSError:
+        return cleaned
+    current = os.path.abspath(current) if current else None
+    for name in sorted(names):
+        folder = os.path.abspath(os.path.join(base, name))
+        if folder == current or not os.path.isfile(os.path.join(folder, IN_PROGRESS_MARKER)):
+            continue
+        try:
+            for file in os.listdir(folder):
+                if RECORDING_FILE.fullmatch(file):
+                    os.remove(os.path.join(folder, file))
+            os.remove(os.path.join(folder, IN_PROGRESS_MARKER))
+            if not os.listdir(folder):
+                os.rmdir(folder)
+            cleaned.append(folder)
+        except OSError:
+            continue
+    return cleaned
 
 
 # ---------- the interview ----------
@@ -152,6 +206,7 @@ def run_interview(brief_path=DEFAULT_BRIEF, audio_files=None, video_files=None, 
     created = []                        # files THIS run recorded (live mode only): the only ones ever deleted
     if mode == "live":
         recordings_dir = recordings_dir or os.path.join(RECORDINGS_DIR, datetime.now().strftime("%Y%m%d-%H%M%S"))
+        clean_abandoned_recordings(os.path.dirname(os.path.abspath(recordings_dir)), current=recordings_dir)
         job = interview["job"]
         say(f"\nMock interview for {job['title']}" + (f" at {job['company']}" if job["company"] else "")
             + f": {len(questions)} questions. Your answers are recorded on this computer only.")
@@ -223,6 +278,7 @@ def analyse_and_save(answers, brief, brief_path, mode, recordings_dir=None, keep
     path = save_results(results, out_dir)
     say(f"Interview results saved to {_rel(path)}")
     if mode == "live":
+        mark_recording_finished(recordings_dir)              # the policy runs now: not abandoned
         if keep_recordings:
             say(f"Recordings kept in {_rel(recordings_dir)}" if created else "No recordings were made.")
         elif created:

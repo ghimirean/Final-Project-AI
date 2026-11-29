@@ -20,7 +20,7 @@ from datetime import datetime
 
 import interview_speech
 import interview_vision
-from interview_agent import MAX_ANSWER_SECONDS, RECORDINGS_DIR
+from interview_agent import MAX_ANSWER_SECONDS, RECORDINGS_DIR, mark_recording_started
 from interview_speech import SpeechError
 from interview_vision import VisionError
 
@@ -73,7 +73,7 @@ class AnswerRecorder:
         """Starts both devices and returns at once. Can be called only once."""
         if self._threads:
             raise RuntimeError("this answer is already being recorded")
-        os.makedirs(self.recordings_dir, exist_ok=True)
+        mark_recording_started(self.recordings_dir)        # cleaned up next time if never analysed
         self._existed = {p for p in (self.audio_path, self.video_path) if os.path.exists(p)}
         self._threads = [
             threading.Thread(target=self._run, args=("audio", self.audio_path, SpeechError), daemon=True),

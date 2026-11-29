@@ -20,10 +20,11 @@ import streamlit as st
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(ROOT, "agents"))
 from interview_agent import (MAX_ANSWER_SECONDS, OUTPUT_DIR, analyse_and_save,  # noqa: E402
-                             build_interview, new_answer)
+                             build_interview, clean_abandoned_recordings, new_answer)
 from interview_questions import BriefError  # noqa: E402
 from interview_recorder import AnswerRecorder, new_recordings_dir  # noqa: E402
 from interview_results import RESULTS_FILENAME, remove_old_results  # noqa: E402
+from scorecard import make_scorecard, remove_old_scorecard  # noqa: E402
 
 BRIEF_NAME = "interview_brief.json"
 
@@ -86,7 +87,7 @@ def button_states(phase):
 
 SESSION_KEYS = ("interview", "started", "index", "phase", "recorder", "answers", "created", "finished",
                 "keep_recordings", "analysis_started", "analysis_error", "results", "recordings_note",
-                "recordings_dir", "keep_choice")
+                "recordings_dir", "keep_choice", "scorecard", "scorecard_error")
 
 
 def clear_session(session):
@@ -101,7 +102,7 @@ def new_session(interview, folder=None, keep_recordings=False):
             "recorder": None, "answers": [], "created": [], "finished": False,
             "keep_recordings": bool(keep_recordings), "analysis_started": False,
             "analysis_error": None, "results": None, "recordings_note": None,
-            "recordings_dir": folder or recordings_dir()}
+            "recordings_dir": folder or recordings_dir(), "scorecard": None, "scorecard_error": None}
 
 
 def device_problems(errors):
@@ -193,7 +194,10 @@ def start_page(interview):
                        help="Off: the audio and video are deleted as soon as they are analysed.")
     if st.button("Start the interview", type="primary"):
         remove_old_results(output_dir())     # a half-finished run must never show old results
-        st.session_state.update(new_session(interview, keep_recordings=keep))
+        remove_old_scorecard(output_dir())
+        folder = recordings_dir()
+        clean_abandoned_recordings(os.path.dirname(folder), current=folder)   # a crashed or closed run's files
+        st.session_state.update(new_session(interview, folder, keep_recordings=keep))
         st.rerun()
 
 
@@ -267,6 +271,11 @@ def analyse():
             status.update(label="The analysis failed", state="error", expanded=False)
             s["analysis_error"] = f"{type(e).__name__}: {e}"
             return
+        status.update(label="Scoring your answers...")
+        try:                                   # agents/scorecard.py: scores, tips, output/scorecard.json
+            s["scorecard"] = make_scorecard(os.path.join(output_dir(), RESULTS_FILENAME), brief_path())
+        except Exception as e:                 # the raw numbers are still shown
+            s["scorecard_error"] = f"{type(e).__name__}: {e}"
         status.update(label="Analysis finished", state="complete", expanded=False)
     s["results"], s["recordings_note"] = results, recordings_note(said)
 
@@ -291,12 +300,58 @@ def results_page():
     if s["recordings_note"]:
         st.caption(s["recordings_note"])
     if answered:
-        scorecard(results)
+        scorecard_view(s.get("scorecard"), s.get("scorecard_error"))
+        with st.expander("Raw numbers"):
+            scorecard(results)
     interview_again_button()
 
 
-def scorecard(results):
+def score_text(score):
+    """'90/100', or 'not measured' (scorecard.py never turns a missing value into 0)."""
+    return "not measured" if score is None else f"{score}/100"
+
+
+def scorecard_view(card, error=None):
+    """agents/scorecard.py's result: the overall score next to the job match, the
+    per-metric scores with verdicts, each answer's content score, strengths and tips.
+    Topics, tips and job details can contain text from the job posting: escaped."""
     st.subheader("Your scorecard")
+    if not card:
+        st.warning(f"The scorecard could not be built ({md(error or 'no scorecard', limit=300)}). "
+                   "The raw numbers are below.")
+        return
+    o, job = card["overall"], card["job"]
+    left, right = st.columns(2)
+    left.metric("Interview score", score_text(o["score"]), o["verdict"], delta_color="off", delta_arrow="off")
+    right.metric("Job match (Agents 1-3)", score_text(None if job.get("match_score") is None
+                                                       else round(job["match_score"])),
+                 "not available" if job.get("match_score") is None else None, delta_color="off", delta_arrow="off")
+    st.caption(f"{job_line(job)}. Delivery {score_text(o['delivery_score'])}, "
+               f"content {score_text(o['content_score'])}."
+               + (f" Gaps for this job: {md(', '.join(job['gaps']), limit=200)}." if job.get("gaps") else ""))
+    metrics = list(card["metrics"].values())
+    for col, m in zip(st.columns(len(metrics)), metrics):
+        col.metric(m["label"], score_text(m["score"]), m["verdict"], delta_color="off", delta_arrow="off",
+                   help=f"Target: {m['target']}")
+        value = "not measured" if m["value"] is None else f"{m['value']:g} {m['unit']}"
+        col.caption(md(value, limit=60))
+    st.markdown("**Answers (content)**")
+    for a in card["answers"]:
+        label = f"Question {a['id']}" + (f" ({md(a['topic'], limit=80)})" if a.get("topic") else "")
+        result = score_text(a["score"]) + f", {a['verdict']}" if a["status"] == "scored" else a["verdict"]
+        st.markdown(f"- {label}: {md(result, limit=80)}")
+    for title, items, empty in (("Strengths", card["strengths"], "No clear strengths yet."),
+                                ("Tips", card["tips"], "No tips: well done.")):
+        st.markdown(f"**{title}**")
+        for item in items or [empty]:
+            st.markdown(f"- {md(item, limit=400)}")
+    st.caption("All scores use simple heuristic thresholds (README, Scorecard), not a validated "
+               "rating. Content is how closely each answer matches its topic (embeddings), "
+               "not how good the answer is.")
+
+
+def scorecard(results):
+    """The raw numbers from interview_results.json (shown in the "Raw numbers" expander)."""
     metrics = overall_metrics(results)
     for row in (metrics[:3], metrics[3:]):
         for col, (label, value) in zip(st.columns(3), row):
@@ -306,18 +361,18 @@ def scorecard(results):
                "far away you sit, so treat them as rough guides.")
     for q in results["questions"]:
         label = f"Question {q['id']}" + ("" if q.get("answered") else " (not analysed)")
-        with st.expander(label):
-            st.text(q.get("question") or "")                  # plain text, never HTML or markdown
-            speech = q.get("speech") or {}
-            st.caption("Transcript")
-            transcript = speech.get("transcript")
-            st.text(transcript if transcript else "No transcript.")
-            numbers = question_metrics(q)
-            for row in (numbers[:4], numbers[4:]):
-                for col, (name, value) in zip(st.columns(4), row):
-                    col.metric(name, value)
-            for problem in device_problems(q.get("errors") or []):
-                st.caption(problem)
+        st.markdown(f"**{label}**")             # a heading: Streamlit can't nest expanders
+        st.text(q.get("question") or "")                  # plain text, never HTML or markdown
+        speech = q.get("speech") or {}
+        st.caption("Transcript")
+        transcript = speech.get("transcript")
+        st.text(transcript if transcript else "No transcript.")
+        numbers = question_metrics(q)
+        for row in (numbers[:4], numbers[4:]):
+            for col, (name, value) in zip(st.columns(4), row):
+                col.metric(name, value)
+        for problem in device_problems(q.get("errors") or []):
+            st.caption(problem)
 
 
 def interview_again_button():

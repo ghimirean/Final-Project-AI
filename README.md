@@ -1008,6 +1008,12 @@ results = run_interview("output/interview_brief.json")    # the same dict that i
   delete that folder yourself when you no longer need it. Only files recorded in this run are ever deleted,
   never anything else in the folder or outside it, and nothing is deleted if the interview stops early
   (for example with no usable brief). A recorded video never leaves the computer.
+- **Crashed or abandoned interviews are cleaned up at the next start.** While an interview records, its
+  folder holds a `.in_progress` marker, removed when the recordings policy runs after the analysis (files
+  deleted, or kept on purpose). When the next interview starts (`run_interview` live, or **Start the
+  interview** on the page), every other folder in `recordings/` that still has the marker (a crash, a killed
+  terminal, a closed browser tab) loses its `q<n>.wav` / `q<n>.avi` files, the marker, and the folder if it is
+  then empty. Folders kept with `--keep-recordings` / the checkbox have no marker and are never touched.
 - **Pre-recorded:** `--audio` / `--video` take one file per question, in order (WAV is read directly; mp3/m4a
   need ffmpeg). Fewer files than questions is fine (the rest count as unanswered); more is an error.
   The given files are never changed or deleted.
@@ -1148,10 +1154,16 @@ streamlit run interview_ui.py     # or the interview page alone, for the brief a
 4. **Analysis** (Whisper + MediaPipe, about 10 seconds) runs once after **Finish**, with a line per
    answer ("Analysing answer 2 of 5..."). Problems are listed per question in plain words. If no
    answer could be analysed, the page says so and shows no scorecard.
-5. **Scorecard**, read from `output/interview_results.json`: words per minute, filler words, long
-   pauses, eye contact %, upright posture % and smile %, then each question in an expander with its
-   text, the transcript and that answer's numbers. A value that couldn't be measured shows "n/a".
-   **Interview again** goes back to the start page.
+5. **Scorecard** (`agents/scorecard.py`, see "Scorecard" below), built right after the analysis
+   ("Scoring your answers...") and saved to `output/scorecard.json`: the **interview score** next to
+   the **job match** from Agents 1-3 (with the job's gaps), the score and verdict of pace, filler
+   words, long pauses, eye contact and posture (hover for the target; "not measured" when Agent 4
+   couldn't measure it), each answer's content score ("too short to judge" under 10 words), up to 3
+   strengths and 3 tips. If the scorecard can't be built, the page says why and still shows the raw
+   numbers. **Raw numbers** (an expander) has Agent 4's numbers: words per minute, filler words, long
+   pauses, eye contact %, upright posture % and smile %, then each question with its text, the
+   transcript and that answer's numbers ("n/a" when not measured). **Start the interview** also
+   deletes an old `scorecard.json`. **Interview again** goes back to the start page.
 
 **Privacy:** everything stays on this computer: the recordings, Whisper and MediaPipe all run
 locally and nothing is uploaded. **Recordings are deleted after analysis by default**, like
@@ -1162,6 +1174,96 @@ Questions and transcripts are shown as plain text, never as HTML.
 
 The output and recordings folders can be changed with `INTERVAI_OUTPUT_DIR` and
 `INTERVAI_RECORDINGS_DIR` (the tests use temporary folders).
+
+---
+
+## Scorecard — scores, verdicts, strengths and tips (`agents/scorecard.py`)
+
+Turns Agent 4's raw numbers into a scorecard, next to the job match from Agents 1-3.
+
+```bash
+python agents/scorecard.py      # from output/interview_results.json + output/interview_brief.json
+```
+```python
+from scorecard import make_scorecard
+card = make_scorecard("output/interview_results.json", "output/interview_brief.json")  # also saves output/scorecard.json
+```
+
+**Inputs.** `interview_results.json` (Agent 4) and `interview_brief.json` (the orchestrator). The
+results must have been made from that brief (`results["brief"]["created"]` equals the brief's
+`created`), otherwise `ScorecardError` ("made from a different interview brief"). A missing or
+unreadable file is also a `ScorecardError`, never a crash.
+
+**What is scored.** Every score is 0-100 with a verdict: **good** (80+), **okay** (50-79) or
+**needs work** (under 50). Each score is a straight line between the points in the code, placed so
+that "good" is exactly the target below.
+
+| Metric | From | Good | Okay | Why |
+|---|---|---|---|---|
+| Pace | words ÷ speaking time, answers with 10+ words | 120-160 words/min (peak 140) | about 97-120 or 160-183 | usual advice for clear speech: slower sounds hesitant, faster is hard to follow |
+| Filler words | fillers per minute of speaking | at most 2/min | up to 4/min | a few are normal in speech; more than about 2 a minute gets noticed |
+| Long pauses | silences over 2 s per minute of speaking | at most 1/min | up to 2/min | one now and then is thinking time; more sounds like losing the thread |
+| Eye contact | Agent 4's % of frames looking at the camera | 60%+ | 40-60% | looking at the camera most of the time reads as engaged on video |
+| Posture | Agent 4's % of frames sitting upright | 75%+ | 50-75% | shoulders level and head up most of the time |
+| Content (per answer) | MiniLM similarity: transcript vs the question's topic | 0.40+ | 0.25-0.40 | measured on sample answers (below) |
+
+**These thresholds are heuristics**: common public-speaking advice and a few measured examples,
+not validated against real interviews. Agent 4's eye contact and posture are heuristics on
+MediaPipe landmarks too. Smiling is shown by Agent 4 but not scored (it depends too much on the
+person and the question).
+
+**Content score (no LLM).** Agent 3's embedding model (`all-MiniLM-L6-v2`, `agents/embeddings.py`)
+compares each transcript (in 120-word chunks, best chunk counts) with what the question is about:
+the topic (a gap like "Python", a skill, a project), or for the intro and closing questions (no
+topic) the job title and the job's key points, half and half. The thresholds come from sample
+answers measured with the real model:
+
+| Sample answer | vs | Similarity |
+|---|---|---|
+| A Java project, in detail | "Java" | 0.50 |
+| How I'd learn Python | "Python" | 0.60 |
+| A short intro about studies and a Java project | job title / best key point | 0.56 / 0.59 |
+| "I'm a hard worker and a good person" | job title / best key point | 0.25 / 0.29 |
+| Hiking and soccer on the weekend | "Java" | -0.01 |
+| Repeating the question back | "Python" | 0.56 |
+
+So 0.40 → 80 (good), 0.25 → 50 (okay), 0.10 or less → 0. **It measures whether an answer is about
+the topic, not whether it is a good answer**: repeating the question scores high too.
+
+**Overall** = the average of the delivery scores and the average of the content scores, half and
+half (or only the part that was measured). The **strengths** are up to 3 "good" results, best
+first. The **tips** are 3 concrete ones: the weakest scores first (each with its number and what to
+do: "Slow down: you averaged 175 words per minute (target 120-160)..."), then answers too short to
+judge, then anything not measured (check the webcam or microphone), then the job's gaps.
+
+**Not measured and too short.** Every number from Agent 4 can be `null` (no microphone, no
+webcam, too few frames or words): that metric is **"not measured"**, skipped, never scored as 0.
+An answer with **fewer than 10 words** is **"too short to judge"**: no content score, and its speech
+doesn't count toward pace, fillers or pauses. Pace, fillers and pauses also need at least 10 s of
+speech in total. Without the embedding model (never downloaded, offline) the content scores are
+"not measured" and the overall score is delivery only.
+
+**Output** — `output/scorecard.json` (git-ignored):
+```json
+{
+  "scorecard_version": 1,
+  "results_created": "2026-11-28T11:00:00", "brief_created": "2026-11-28T10:40:00",
+  "job": {"title": "Software Engineer", "company": "Epic", "match_score": 35.3,
+          "gaps": ["JavaScript", "C#", "Machine Learning"], "jobs_source": "demo replay"},
+  "overall": {"score": 50, "verdict": "okay", "delivery_score": 50, "content_score": 50,
+              "questions_total": 3, "answers_scored": 2, "answers_too_short": 1},
+  "metrics": {"pace": {"label": "Pace", "value": 149.6, "unit": "words per minute", "score": 90,
+                       "verdict": "good", "target": "120-160 words per minute", "detail": null},
+              "fillers": {...}, "pauses": {...}, "eye_contact": {...}, "posture": {...}},
+  "answers": [{"id": 2, "kind": "gap", "topic": "JavaScript", "word_count": 34, "status": "scored",
+               "score": 0, "verdict": "needs work", "topic_similarity": 0.02,
+               "key_point_similarity": null, "best_key_point": null}, "..."],
+  "strengths": ["Confident posture: upright 88% of the time.", "..."],
+  "tips": ["Cut filler words: 13.8 per minute (7 in total: 'um' x7). ...", "..."],
+  "notes": {"heuristics": "...", "content": "...", "embedding_error": null}
+}
+```
+An answer's `status` is `scored`, `too short to judge` or `not measured` (with a `reason`).
 
 ---
 
@@ -1201,6 +1303,9 @@ see the **Actions** tab on GitHub, or the ✓ / ✗ next to each commit.
 | `tests/test_interview_results.py` | Overall speech and vision numbers (pace from total words and time, frame-weighted percentages, missing parts), results document shape, atomic save, old results removed |
 | `tests/test_interview_agent.py` | The whole interview with fake devices: live flow, both devices recording at the same time, time limit and Enter to stop, a failing webcam / microphone / Whisper recorded per question, pre-recorded files (partial, `None`, missing file, too many), no stale results, no brief, the command line and its exit codes |
 | `tests/test_interview_recorder.py` | `AnswerRecorder` with fake microphone and webcam: both start together, `start()` returns at once and `stop()` returns the paths, files named `q{n}.wav` / `q{n}.avi`, the 120 s limit (and a custom one), recording ending by itself at the limit, one failing device not stopping the other, an unexpected device crash, stop twice / start twice, the "created files" rule (recordings and partial files count, a file that was already there doesn't) |
+| `tests/test_interview_ui_scorecard.py` | The scorecard on the interview page (reuses the fake devices of `test_interview_ui.py`): scores and verdicts shown and `scorecard.json` saved, job match and gaps next to the interview, "not measured" and "too short to judge", a failing scorecard still shows the raw numbers, posting text escaped, old scorecard removed on start |
+| `tests/test_recordings_cleanup.py` | Recordings of a crashed or abandoned interview: the folder is marked while recording and unmarked after the analysis, marked folders deleted at the next start (only `q<n>.wav/.avi`), kept folders and the starting interview never touched, a crash in the analysis then the next run (terminal), kept recordings survive the next run, the interview page cleans up on **Start the interview** |
+| `tests/test_scorecard.py` | The scorecard from FAKE results files (no camera, microphone or downloads): every threshold and verdict band, a full interview (scores, job context, saved file, smile not scored), on-topic vs off-topic content with a fake embedding model, intro vs job title and key points, which-way pace tips, fillers/pauses per minute, all-null and half-null results ("not measured", never 0), null fields inside an answer, no embedding model, answers too short to judge (no score, not counted toward pace), results from another brief refused, missing/unreadable files, at most 3 strengths and tips |
 | `tests/test_interview_ui.py` | The interview page with Streamlit `AppTest`, fake devices and fake analysers, in temp folders: no brief, a wrong-version brief, the start page, old results removed on start, the button phases, all questions answered with a scorecard and progress lines, "n/a" for missing values, a failing webcam on one question, nothing analysed (no scorecard), recordings deleted by default and kept with the checkbox, no repeated analysis on a rerun, HTML and a `javascript:` link shown as plain text, Interview again |
 
 **Tests never call a real LLM or job site, or load the real embedding model.**
@@ -1418,7 +1523,9 @@ Real resumes (`data/*.pdf`, `data/*.docx`), `output/`, `recordings/` and the Med
   so don't trust these three numbers until the thresholds in `interview_vision.py` are checked on real recordings.
 - **Closing the browser tab mid-answer leaves the camera (and microphone) on until the 120 s limit**: the recording
   runs in background threads that only a **Stop** click or the time limit ends. The files are then left in
-  `recordings/<date-time>/`, because the delete-after-analysis step never runs.
+  `recordings/<date-time>/` until the next interview starts, which deletes them (the `.in_progress` marker).
+  Two interviews at the same time on one computer would delete each other's recordings that way, and folders
+  left before this cleanup existed (no marker) are not cleaned up: delete those by hand.
 - **The tests use fakes only**: the real microphone, webcam, Whisper and MediaPipe are never run by them, so the
   page's real recording and the analysis time (about 10 seconds) were checked by hand, not by the tests.
 - **One interview at a time on one computer:** every run writes the same `output/interview_results.json`.
