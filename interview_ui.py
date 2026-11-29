@@ -25,6 +25,7 @@ from interview_questions import BriefError  # noqa: E402
 from interview_recorder import AnswerRecorder, new_recordings_dir  # noqa: E402
 from interview_results import RESULTS_FILENAME, remove_old_results  # noqa: E402
 from scorecard import make_scorecard, remove_old_scorecard  # noqa: E402
+import web_session  # noqa: E402
 
 BRIEF_NAME = "interview_brief.json"
 
@@ -33,7 +34,10 @@ BRIEF_NAME = "interview_brief.json"
 
 def output_dir():
     """Where the brief is: output/ (like the rest of INTERVAI), or the folder
-    in INTERVAI_OUTPUT_DIR (the tests use a temp folder)."""
+    in INTERVAI_OUTPUT_DIR (the tests use a temp folder). On the web
+    (INTERVAI_WEB=1) the visitor's own temporary folder (agents/web_session.py)."""
+    if web_session.is_web():
+        return web_session.session_dirs(st.session_state)["output"]
     return os.environ.get("INTERVAI_OUTPUT_DIR") or OUTPUT_DIR
 
 
@@ -44,6 +48,8 @@ def brief_path():
 def recordings_dir():
     """This interview's folder: recordings/<date-time>/ like Agent 4's, under the
     folder in INTERVAI_RECORDINGS_DIR if set (the tests use a temp folder)."""
+    if web_session.is_web():
+        return new_recordings_dir(web_session.session_dirs(st.session_state)["recordings"])
     base = os.environ.get("INTERVAI_RECORDINGS_DIR")
     return new_recordings_dir(base) if base else new_recordings_dir()
 
@@ -188,10 +194,19 @@ def start_page(interview):
     st.subheader(f"Mock interview: {job_line(job)}")
     st.markdown(f"**{len(questions)} questions.** For each one you will start and stop the "
                 "recording yourself, and answer out loud while looking at the camera.")
-    st.info("Your answers (microphone and webcam) are recorded and analysed on this computer "
-            "only. Nothing is uploaded.")
-    keep = st.checkbox("Keep my recordings on this computer", value=False, key="keep_choice",
-                       help="Off: the audio and video are deleted as soon as they are analysed.")
+    if web_session.is_web():
+        st.info("Your answers are recorded by your browser (your camera and microphone) and sent to "
+                "this server only to be analysed. The audio and video are deleted right after the "
+                "analysis; nothing is shared with other visitors or kept.")
+    else:
+        st.info("Your answers (microphone and webcam) are recorded and analysed on this computer "
+                "only. Nothing is uploaded.")
+    if web_session.is_web():                 # a public server never keeps visitors' recordings
+        keep = False
+        st.caption(web_session.PRIVACY_NOTE)
+    else:
+        keep = st.checkbox("Keep my recordings on this computer", value=False, key="keep_choice",
+                           help="Off: the audio and video are deleted as soon as they are analysed.")
     if st.button("Start the interview", type="primary"):
         remove_old_results(output_dir())     # a half-finished run must never show old results
         remove_old_scorecard(output_dir())
@@ -378,6 +393,10 @@ def scorecard(results):
 def interview_again_button():
     if st.button("Interview again"):
         clear_session(st.session_state)
+        st.rerun()
+    if web_session.is_web() and st.button("Delete my data"):
+        clear_session(st.session_state)
+        web_session.delete_session(st.session_state)   # brief, results, scorecard: all gone
         st.rerun()
 
 

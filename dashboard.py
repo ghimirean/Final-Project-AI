@@ -27,6 +27,7 @@ import streamlit as st
 
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(ROOT, "agents"))
+import web_session  # noqa: E402
 from orchestrator import (DEMO_REPLAY, MAX_ROLE_LENGTH, MAX_STEPS,  # noqa: E402
                           OUTPUT_DIR, STAGES, finish_run, prepare_run)
 
@@ -45,7 +46,10 @@ INTERVIEW_PAGE = "pages/interview.py"   # the mock interview (interview_ui.py), 
 
 def output_dir():
     """Where the run files go: output/ (like the terminal version), or the
-    folder in INTERVAI_OUTPUT_DIR (the tests use a temp folder)."""
+    folder in INTERVAI_OUTPUT_DIR (the tests use a temp folder). On the web
+    (INTERVAI_WEB=1) each visitor's own temporary folder (agents/web_session.py)."""
+    if web_session.is_web():
+        return web_session.session_dirs(st.session_state)["output"]
     return os.environ.get("INTERVAI_OUTPUT_DIR") or OUTPUT_DIR
 
 
@@ -402,7 +406,21 @@ def sidebar():
                                         min_value=1, max_value=MAX_STEPS,
                                         value=LIVE_DEFAULT_STEPS, step=1)
         pressed = st.button("Find jobs", type="primary", disabled=upload is None)
+        if web_session.is_web():
+            delete_data_button("sidebar")
     return upload, location, mode, max_steps, pressed
+
+
+def delete_data_button(where):
+    """Web only: deletes this visitor's folder (agents/web_session.py) and the run."""
+    st.caption(web_session.PRIVACY_NOTE)
+    if st.button("Delete my data", key=f"delete_data_{where}"):
+        web_session.delete_session(st.session_state)
+        clear_run_state(st.session_state)
+        for key in ("result", "error"):
+            st.session_state.pop(key, None)
+        st.session_state["deleted_note"] = True
+        st.rerun()
 
 
 def main():
@@ -414,6 +432,8 @@ def main():
         # The only place Agents 1-3 run: never on a plain rerun
         find_jobs(upload, location, mode, max_steps)
 
+    if st.session_state.pop("deleted_note", False):
+        st.success("Your data was deleted.")
     if "error" in st.session_state:
         st.error(st.session_state["error"])
     if "result" in st.session_state:
