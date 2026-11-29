@@ -236,7 +236,8 @@ def browser_recording(question):
                 got["answer"], s["recordings_dir"], question["id"]))
         st.rerun()
     if got["error"]:
-        st.warning(f"{md(got['error'], limit=200)} You can answer with audio only below "
+        st.warning(f"{md(web_session.shown(got['error'], 'browser error'), limit=200)} "
+                   "You can answer with audio only below "
                    "(eye contact and posture are then not measured).")
     with st.expander("Camera not working? Answer with audio only", expanded=bool(got["error"])):
         audio = st.audio_input("Record your answer", key=f"audio_{question['id']}")
@@ -311,7 +312,7 @@ def stopped_message(got):
     else:
         st.error("Nothing could be recorded for this question.")
     for problem in device_problems(got["errors"]):
-        st.caption(problem)
+        st.caption(web_session.shown(problem, "recording problem"))
 
 
 def analyse():
@@ -346,7 +347,8 @@ def analyse():
 def results_page():
     s = st.session_state
     if s["analysis_error"]:
-        st.error(f"Your answers could not be analysed. ({s['analysis_error']})")
+        st.error(web_session.shown(f"Your answers could not be analysed. ({s['analysis_error']})",
+                                   "analysis error"))
         interview_again_button()
         return
     results = load_results() or s["results"]     # the saved file is the source of the scorecard
@@ -359,9 +361,9 @@ def results_page():
                  "the microphone and webcam work and are not used by another app, then try again.")
     for q in results["questions"]:
         for problem in device_problems(q["errors"]):
-            st.caption(f"Question {q['id']}: {problem}")
+            st.caption(web_session.shown(f"Question {q['id']}: {problem}", "analysis problem"))
     if s["recordings_note"]:
-        st.caption(s["recordings_note"])
+        st.caption(web_session.shown(s["recordings_note"], "recordings note"))
     if answered:
         scorecard_view(s.get("scorecard"), s.get("scorecard_error"))
         with st.expander("Raw numbers"):
@@ -380,7 +382,8 @@ def scorecard_view(card, error=None):
     Topics, tips and job details can contain text from the job posting: escaped."""
     st.subheader("Your scorecard")
     if not card:
-        st.warning(f"The scorecard could not be built ({md(error or 'no scorecard', limit=300)}). "
+        st.warning(f"The scorecard could not be built "
+                   f"({md(web_session.shown(error or 'no scorecard', 'scorecard error'), limit=300)}). "
                    "The raw numbers are below.")
         return
     o, job = card["overall"], card["job"]
@@ -435,7 +438,7 @@ def scorecard(results):
             for col, (name, value) in zip(st.columns(4), row):
                 col.metric(name, value)
         for problem in device_problems(q.get("errors") or []):
-            st.caption(problem)
+            st.caption(web_session.shown(problem, "analysis problem"))
 
 
 def interview_again_button():

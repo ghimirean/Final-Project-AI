@@ -18,7 +18,9 @@ as Agent 1 has read it.
 Without INTERVAI_WEB=1 (local and terminal use) nothing changes: the pages
 keep using output/ and recordings/.
 """
+import logging
 import os
+import re
 import shutil
 import tempfile
 import time
@@ -100,3 +102,43 @@ PRIVACY_NOTE = ("Privacy: your resume is deleted as soon as it has been read, yo
                 "interview brief, results, scorecard) is kept only for your visit, in a folder no other "
                 "visitor can see. **Delete my data** removes it at once; otherwise it is deleted "
                 "automatically 2 hours after your last click.")
+
+
+# ---------- what visitors see: no server paths ----------
+# On the web a message can contain a server path (an exception, ffmpeg's error, a
+# file name), which visitors must not see. shown() replaces every absolute path with
+# "[server file]" in web mode and logs the full text in the terminal; locally it
+# returns the text unchanged.
+log = logging.getLogger("intervai.web")
+if not log.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(asctime)s [web] %(levelname)s %(message)s"))
+    log.addHandler(_handler)
+    log.setLevel(logging.INFO)
+    log.propagate = False
+
+HIDDEN_PATH = "[server file]"
+# An absolute POSIX path (/tmp/x/y.json) or Windows path (C:\\x\\y), but not a URL ("https://...")
+ABSOLUTE_PATH = re.compile(r"(?<![\w:/.])(?:/|[A-Za-z]:\\)(?:[^\s'\"<>|*?(),;]+[/\\])*[^\s'\"<>|*?(),;]*")
+
+
+def hide_paths(text):
+    """`text` with every absolute file path replaced by HIDDEN_PATH."""
+    return ABSOLUTE_PATH.sub(lambda m: HIDDEN_PATH if len(m.group(0)) > 1 else m.group(0), str(text))
+
+
+def shown(text, what="message"):
+    """A message for the page. Web: paths hidden on the page, the full text in the
+    terminal log (when something was hidden). Local: unchanged."""
+    text = "" if text is None else str(text)
+    if not is_web():
+        return text
+    safe = hide_paths(text)
+    if safe != text:
+        log.info("%s shown without server paths; full text: %s", what, text)
+    return safe
+
+
+def server_log(message, *args):
+    """Something only the person running the server needs (where files are)."""
+    log.info(message, *args)
