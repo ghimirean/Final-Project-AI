@@ -1278,11 +1278,14 @@ An answer's `status` is `scored`, `too short to judge` or `not measured` (with a
 
 ---
 
-## Deploy — INTERVAI on the web (Hugging Face Spaces)
+## Deploy — INTERVAI on the web
 
 The web version lets anyone open INTERVAI in a browser and take the mock interview with **their own**
-camera and microphone. One switch turns it on: **`INTERVAI_WEB=1`** (the Docker images set it).
-Without it, local and terminal use behave exactly as before.
+camera and microphone. One switch turns it on: **`INTERVAI_WEB=1`** (the Docker images set it, and so
+does the command below). Without it, local and terminal use behave exactly as before.
+
+**How the demo is served:** from a laptop, through a **Cloudflare quick tunnel** (below). The Hugging
+Face Space files are kept in the repo as an option for someone with a Hugging Face PRO plan.
 
 **What changes in web mode**
 - **Recording in the visitor's browser** (`agents/browser_recorder.py`): a small Streamlit component
@@ -1331,6 +1334,37 @@ conda activate intervai_env
 INTERVAI_WEB=1 streamlit run dashboard.py
 ```
 
+**Serve the demo from a laptop (Cloudflare quick tunnel)**
+
+A quick tunnel gives the laptop's app a public **https** address, with no account and no server.
+HTTPS is what lets a visitor's browser use **their** camera and microphone (browsers only allow them on
+secure pages; plain `http://` from another computer doesn't work).
+
+```bash
+brew install cloudflared                    # once
+conda activate intervai_env
+INTERVAI_WEB=1 streamlit run dashboard.py   # terminal 1: the app on http://localhost:8501
+cloudflared tunnel --url http://localhost:8501   # terminal 2: prints the public link
+```
+- `cloudflared` prints a link like **`https://<words>.trycloudflare.com`**: that is the address to give
+  visitors. **It changes every time `cloudflared` starts**, so send the link after starting it (and
+  again after any restart).
+- **The laptop must stay awake and online** for the whole demo: the app runs on it, and the tunnel
+  only forwards to it. Turn off sleep, keep it plugged in, and keep both terminals open.
+- **Uploads fail with HTTP 403 through the tunnel?** Start Streamlit with XSRF protection off:
+  `INTERVAI_WEB=1 streamlit run dashboard.py --server.enableXsrfProtection false`
+- Before the demo, run the whole flow once on the laptop so every model is already downloaded
+  (or run `python scripts/download_models.py`); a visitor then never waits for a download. API keys for
+  Live mode come from `.env` on the laptop; Demo and Offline mode need none.
+
+**Where it can't run**
+- **Vercel:** serverless functions, no long-running server, so it can't keep a Streamlit app (and its
+  websocket) running.
+- **Small free tiers** (Render's free plan, Streamlit Community Cloud): too little RAM for Whisper,
+  PyTorch and MediaPipe together.
+- **Hugging Face Spaces:** Docker Spaces now need a paid **PRO** plan; the free tier no longer works
+  (the option below is for someone on PRO).
+
 **The images**
 - `Dockerfile` (repo root): python:3.11-slim + ffmpeg and the libraries OpenCV/MediaPipe need,
   CPU-only torch, `pip install -r requirements.txt`, then `scripts/download_models.py` downloads and
@@ -1343,13 +1377,17 @@ INTERVAI_WEB=1 streamlit run dashboard.py
   model or binary file is ever pushed to Hugging Face.
 - `.github/workflows/docker.yml` builds **both** images, checks that every model is inside
   (`download_models.py --check` with no network) and that the app answers its health check.
-- **API keys only from environment variables** (Space secrets): `GROQ_API_KEY`, `RAPIDAPI_KEY`. Neither
-  is needed for Demo or Offline mode. `.dockerignore` keeps `.env`, `output/`, `recordings/`, real
+- **API keys only from environment variables** (Space secrets, or `.env` on a laptop): `GROQ_API_KEY`,
+  `RAPIDAPI_KEY`. Neither is needed for Demo or Offline mode. `.dockerignore` keeps `.env`, `output/`, `recordings/`, real
   resumes and notes out of the image.
 
-**Create the Space** (once)
+**Option: a Hugging Face Space (needs a PRO plan)**
+
+Hugging Face now requires a paid **PRO** plan for Docker Spaces, so the free tier no longer works.
+`deploy/huggingface/` stays in the repo for anyone on PRO; with it the steps are:
+
 1. On huggingface.co: **New** → **Space**. Name `intervai`, **SDK: Docker** (Blank template),
-   hardware **CPU basic (free)**, **Public** (so the professor can open it without an account).
+   hardware **CPU basic**, **Public** (so visitors can open it without an account).
 2. **Files** → **Add file** → **Upload files**: upload `deploy/huggingface/Dockerfile` and
    `deploy/huggingface/README.md` (replace the Space's own README). Commit. The build starts by itself
    (about 15-25 minutes the first time; watch **Logs** → **Build**).
