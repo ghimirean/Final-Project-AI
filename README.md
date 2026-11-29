@@ -1008,6 +1008,12 @@ results = run_interview("output/interview_brief.json")    # the same dict that i
   delete that folder yourself when you no longer need it. Only files recorded in this run are ever deleted,
   never anything else in the folder or outside it, and nothing is deleted if the interview stops early
   (for example with no usable brief). A recorded video never leaves the computer.
+- **Crashed or abandoned interviews are cleaned up at the next start.** While an interview records, its
+  folder holds a `.in_progress` marker, removed when the recordings policy runs after the analysis (files
+  deleted, or kept on purpose). When the next interview starts (`run_interview` live, or **Start the
+  interview** on the page), every other folder in `recordings/` that still has the marker (a crash, a killed
+  terminal, a closed browser tab) loses its `q<n>.wav` / `q<n>.avi` files, the marker, and the folder if it is
+  then empty. Folders kept with `--keep-recordings` / the checkbox have no marker and are never touched.
 - **Pre-recorded:** `--audio` / `--video` take one file per question, in order (WAV is read directly; mp3/m4a
   need ffmpeg). Fewer files than questions is fine (the rest count as unanswered); more is an error.
   The given files are never changed or deleted.
@@ -1298,6 +1304,7 @@ see the **Actions** tab on GitHub, or the ✓ / ✗ next to each commit.
 | `tests/test_interview_agent.py` | The whole interview with fake devices: live flow, both devices recording at the same time, time limit and Enter to stop, a failing webcam / microphone / Whisper recorded per question, pre-recorded files (partial, `None`, missing file, too many), no stale results, no brief, the command line and its exit codes |
 | `tests/test_interview_recorder.py` | `AnswerRecorder` with fake microphone and webcam: both start together, `start()` returns at once and `stop()` returns the paths, files named `q{n}.wav` / `q{n}.avi`, the 120 s limit (and a custom one), recording ending by itself at the limit, one failing device not stopping the other, an unexpected device crash, stop twice / start twice, the "created files" rule (recordings and partial files count, a file that was already there doesn't) |
 | `tests/test_interview_ui_scorecard.py` | The scorecard on the interview page (reuses the fake devices of `test_interview_ui.py`): scores and verdicts shown and `scorecard.json` saved, job match and gaps next to the interview, "not measured" and "too short to judge", a failing scorecard still shows the raw numbers, posting text escaped, old scorecard removed on start |
+| `tests/test_recordings_cleanup.py` | Recordings of a crashed or abandoned interview: the folder is marked while recording and unmarked after the analysis, marked folders deleted at the next start (only `q<n>.wav/.avi`), kept folders and the starting interview never touched, a crash in the analysis then the next run (terminal), kept recordings survive the next run, the interview page cleans up on **Start the interview** |
 | `tests/test_scorecard.py` | The scorecard from FAKE results files (no camera, microphone or downloads): every threshold and verdict band, a full interview (scores, job context, saved file, smile not scored), on-topic vs off-topic content with a fake embedding model, intro vs job title and key points, which-way pace tips, fillers/pauses per minute, all-null and half-null results ("not measured", never 0), null fields inside an answer, no embedding model, answers too short to judge (no score, not counted toward pace), results from another brief refused, missing/unreadable files, at most 3 strengths and tips |
 | `tests/test_interview_ui.py` | The interview page with Streamlit `AppTest`, fake devices and fake analysers, in temp folders: no brief, a wrong-version brief, the start page, old results removed on start, the button phases, all questions answered with a scorecard and progress lines, "n/a" for missing values, a failing webcam on one question, nothing analysed (no scorecard), recordings deleted by default and kept with the checkbox, no repeated analysis on a rerun, HTML and a `javascript:` link shown as plain text, Interview again |
 
@@ -1516,7 +1523,9 @@ Real resumes (`data/*.pdf`, `data/*.docx`), `output/`, `recordings/` and the Med
   so don't trust these three numbers until the thresholds in `interview_vision.py` are checked on real recordings.
 - **Closing the browser tab mid-answer leaves the camera (and microphone) on until the 120 s limit**: the recording
   runs in background threads that only a **Stop** click or the time limit ends. The files are then left in
-  `recordings/<date-time>/`, because the delete-after-analysis step never runs.
+  `recordings/<date-time>/` until the next interview starts, which deletes them (the `.in_progress` marker).
+  Two interviews at the same time on one computer would delete each other's recordings that way, and folders
+  left before this cleanup existed (no marker) are not cleaned up: delete those by hand.
 - **The tests use fakes only**: the real microphone, webcam, Whisper and MediaPipe are never run by them, so the
   page's real recording and the analysis time (about 10 seconds) were checked by hand, not by the tests.
 - **One interview at a time on one computer:** every run writes the same `output/interview_results.json`.

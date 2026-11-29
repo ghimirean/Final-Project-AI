@@ -20,7 +20,7 @@ import streamlit as st
 ROOT = os.path.dirname(os.path.abspath(__file__))
 sys.path.insert(0, os.path.join(ROOT, "agents"))
 from interview_agent import (MAX_ANSWER_SECONDS, OUTPUT_DIR, analyse_and_save,  # noqa: E402
-                             build_interview, new_answer)
+                             build_interview, clean_abandoned_recordings, new_answer)
 from interview_questions import BriefError  # noqa: E402
 from interview_recorder import AnswerRecorder, new_recordings_dir  # noqa: E402
 from interview_results import RESULTS_FILENAME, remove_old_results  # noqa: E402
@@ -195,7 +195,9 @@ def start_page(interview):
     if st.button("Start the interview", type="primary"):
         remove_old_results(output_dir())     # a half-finished run must never show old results
         remove_old_scorecard(output_dir())
-        st.session_state.update(new_session(interview, keep_recordings=keep))
+        folder = recordings_dir()
+        clean_abandoned_recordings(os.path.dirname(folder), current=folder)   # a crashed or closed run's files
+        st.session_state.update(new_session(interview, folder, keep_recordings=keep))
         st.rerun()
 
 

@@ -85,7 +85,8 @@ def test_files_are_named_per_question_in_the_given_folder(tmp_path, devices):
         recorder = AnswerRecorder(number, str(rec))
         recorder.start()
         recorder.stop()
-    assert sorted(os.listdir(rec)) == ["q1.avi", "q1.wav", "q2.avi", "q2.wav"]
+    # + the in-progress marker, removed when the answers are analysed (tests/test_recordings_cleanup.py)
+    assert sorted(os.listdir(rec)) == [".in_progress", "q1.avi", "q1.wav", "q2.avi", "q2.wav"]
     assert {name for _, name, _ in devices} == {"q1.wav", "q1.avi", "q2.wav", "q2.avi"}
 
 
