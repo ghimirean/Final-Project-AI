@@ -1306,6 +1306,15 @@ Without it, local and terminal use behave exactly as before.
   `tests/fixtures/resume_numeric_dates.docx`, a FAKE person. Refresh the demo jobs after a real run
   with `cp output/demo_jobs.json data/demo_jobs.json`.
 
+**Diagnostics (terminal only, never on the page):** every browser recording is logged with its mime
+type, the browser's blob size, its first characters and first bytes (with the container they show:
+WebM, MP4, WAV, Ogg), and a failed ffmpeg conversion is logged with ffmpeg's full error output, e.g.
+`[browser recorder] INFO recording decoded: 135167 bytes, first bytes 1a 45 df a3 ... (webm/matroska)`.
+The browser sends its data URL whole (`data:video/webm;codecs=vp8,opus;base64,...`) and Python cuts it
+at `;base64,`: Chrome's mime type contains a comma, so cutting at the first comma broke every Chrome
+and Brave recording ("the recording could not be decoded"). `tests/fixtures/browser/chrome_mediarecorder.webm`
+is a real Chrome MediaRecorder file (Chrome's fake camera and microphone) that the tests use.
+
 **Try web mode on your computer** (Chrome, Edge or Firefox; `localhost` counts as secure, so the camera works):
 ```bash
 conda activate intervai_env

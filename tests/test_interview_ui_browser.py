@@ -102,7 +102,8 @@ def test_a_broken_browser_recording_is_reported(browser):
     browser["send"](answer={"data": "", "mime": "video/webm"})
     at.run()
     assert any("Nothing could be recorded" in e.value for e in at.error)
-    assert any("Speech (microphone): the recording is empty" in c.value for c in at.caption)
+    assert any("Speech (microphone): the browser sent an empty recording (0 bytes)" in c.value
+               for c in at.caption)
 
 
 def test_camera_refused_offers_audio_only(browser, monkeypatch):
