@@ -25,6 +25,7 @@ from interview_questions import BriefError  # noqa: E402
 from interview_recorder import AnswerRecorder, new_recordings_dir  # noqa: E402
 from interview_results import RESULTS_FILENAME, remove_old_results  # noqa: E402
 from scorecard import make_scorecard, remove_old_scorecard  # noqa: E402
+import browser_recorder  # noqa: E402
 import web_session  # noqa: E402
 
 BRIEF_NAME = "interview_brief.json"
@@ -216,6 +217,37 @@ def start_page(interview):
         st.rerun()
 
 
+def store_answer(question, got):
+    """Keeps one recorded answer ({"audio", "video", "errors", "created"}) and moves on to "stopped"."""
+    s = st.session_state
+    s["answers"].append({"id": question["id"], **{k: got[k] for k in ("audio", "video", "errors")}})
+    s["created"] += got.get("created", [])       # the only files the policy may delete
+    s["recorder"], s["phase"] = None, STOPPED
+
+
+def browser_recording(question):
+    """Web: the visitor's own camera and microphone (agents/browser_recorder.py),
+    with an audio-only answer (st.audio_input) if the camera can't be used."""
+    s = st.session_state
+    got = browser_recorder.record_in_browser(f"answer_{question['id']}", MAX_ANSWER_SECONDS)
+    if got["answer"]:
+        with st.spinner("Saving your answer..."):
+            store_answer(question, browser_recorder.save_browser_answer(
+                got["answer"], s["recordings_dir"], question["id"]))
+        st.rerun()
+    if got["error"]:
+        st.warning(f"{md(got['error'], limit=200)} You can answer with audio only below "
+                   "(eye contact and posture are then not measured).")
+    with st.expander("Camera not working? Answer with audio only", expanded=bool(got["error"])):
+        audio = st.audio_input("Record your answer", key=f"audio_{question['id']}")
+        if audio is not None and st.button("Use this audio answer", key=f"use_audio_{question['id']}"):
+            with st.spinner("Saving your answer..."):
+                store_answer(question, browser_recorder.save_audio_only(
+                    audio.getvalue(), s["recordings_dir"], question["id"],
+                    reason="answered with audio only (no camera)"))
+            st.rerun()
+
+
 def question_page():
     """One question at a time: Start answering -> Stop -> Next question / Finish."""
     s = st.session_state
@@ -227,6 +259,19 @@ def question_page():
     st.caption(f"Question {index + 1} of {len(questions)}")
     st.subheader(md(question["question"], limit=1000))   # Agent 4's template + topics from the posting
 
+    if web_session.is_web():                  # on a server: record in the visitor's browser
+        if phase != STOPPED:
+            browser_recording(question)
+        else:
+            stopped_message(s["answers"][index])
+        if st.button("Finish" if last else "Next question", disabled=phase != STOPPED):
+            if last:
+                s["finished"] = True
+            else:
+                s["index"], s["phase"] = index + 1, READY
+            st.rerun()
+        return
+
     recorder = s.get("recorder")
     if phase == RECORDING:
         if recorder is not None and recorder.recording:
@@ -236,14 +281,7 @@ def question_page():
             st.warning("The recording has ended (time limit reached or no device could record). "
                        "Click **Stop** to continue.")
     elif phase == STOPPED:
-        got = s["answers"][index]
-        problems = device_problems(got["errors"])
-        if got["audio"] or got["video"]:
-            st.success("Answer recorded.")
-        else:
-            st.error("Nothing could be recorded for this question.")
-        for problem in problems:
-            st.caption(problem)
+        stopped_message(s["answers"][index])
 
     enabled = button_states(phase)
     start_col, stop_col, next_col = st.columns(3)
@@ -264,6 +302,16 @@ def question_page():
         else:
             s["index"], s["phase"] = index + 1, READY
         st.rerun()
+
+
+def stopped_message(got):
+    """After a question was recorded: success or nothing, and any device problems."""
+    if got["audio"] or got["video"]:
+        st.success("Answer recorded.")
+    else:
+        st.error("Nothing could be recorded for this question.")
+    for problem in device_problems(got["errors"]):
+        st.caption(problem)
 
 
 def analyse():

@@ -10,7 +10,7 @@ from streamlit.testing.v1 import AppTest
 
 import dashboard
 import web_session as ws
-from test_interview_ui import APP, BRIEF, answer_all, env  # noqa: F401
+from test_interview_ui import APP, BRIEF, env  # noqa: F401
 
 
 @pytest.fixture
@@ -126,16 +126,10 @@ def test_web_interview_never_keeps_recordings(env, web):
     assert any("Delete my data" in c.value for c in at.caption)
 
 
-def test_web_results_land_in_the_visitors_folder_and_can_be_deleted(env, web):
+# The full web interview (browser recording, results in the visitor's folder,
+# nothing left behind, Delete my data) is in tests/test_interview_ui_browser.py.
+
+
+def test_the_shared_output_folder_is_never_used_on_the_web(env, web):
     at, out = visitor_with_brief(web)
-    next(b for b in at.button if b.label == "Start the interview").click().run()
-    at = answer_all(at)
-    assert not at.exception
-    root = at.session_state[ws.SESSION_KEY]["root"]
-    assert os.path.exists(os.path.join(out, "interview_results.json"))
-    assert os.path.exists(os.path.join(out, "scorecard.json"))
-    recordings = at.session_state[ws.SESSION_KEY]["recordings"]
-    assert not any(f.endswith((".wav", ".avi")) for _, _, fs in os.walk(recordings) for f in fs)
-    assert not os.listdir(env["out"])                                      # the shared folder is untouched
-    next(b for b in at.button if b.label == "Delete my data").click().run()
-    assert not os.path.exists(root)
+    assert out.startswith(str(web)) and not os.listdir(env["out"])
