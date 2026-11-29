@@ -115,7 +115,7 @@ def test_two_visitors_never_see_each_others_brief(env, web):
     bob = AppTest.from_file(APP, default_timeout=60).run()
     assert any(b.label == "Start the interview" for b in alice.button)
     assert not any(b.label == "Start the interview" for b in bob.button)   # Bob has no brief
-    assert any("no interview to start yet" in e.value for e in bob.error)
+    assert any("no interview to start yet" in i.value for i in bob.info)    # the web wording
     assert bob.session_state[ws.SESSION_KEY]["root"] != alice.session_state[ws.SESSION_KEY]["root"]
 
 

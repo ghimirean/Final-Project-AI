@@ -343,7 +343,7 @@ def choice_form(state):
         try:
             choice = make_choice(ranked, picked, role)
         except ValueError as e:
-            st.error(str(e))
+            st.error(web_session.shown(e, "choice error"))
             return
         finish(state, choice)
 
@@ -379,12 +379,18 @@ def result_view(summary):
         st.success(f"Ready for the interview: {md(summary['title'])} · "
                    f"{md(summary['company'] or 'custom role')} "
                    f"(score {float(summary['score'] or 0):.1f}).")
-        st.markdown(f"Interview brief for Agent 4: `{summary['brief']}`")
+        if web_session.is_web():             # server paths stay in the terminal on the web
+            web_session.server_log("interview brief written: %s", summary["brief"])
+        else:
+            st.markdown(f"Interview brief for Agent 4: `{summary['brief']}`")
         if st.button("Go to the mock interview", type="primary"):
             st.switch_page(INTERVIEW_PAGE)
     else:                                   # Quit: no brief, so no interview is offered
         st.info("Stopped without choosing a job: no interview brief was written.")
-    st.markdown(f"Run trace: `{summary['trace']}`")
+    if web_session.is_web():
+        web_session.server_log("run trace written: %s", summary["trace"])
+    else:
+        st.markdown(f"Run trace: `{summary['trace']}`")
     if st.button("Start over"):
         for key in ("result", "error"):
             st.session_state.pop(key, None)
@@ -450,9 +456,9 @@ def main():
         find_jobs(upload, location, mode, max_steps)
 
     if st.session_state.pop("deleted_note", False):
-        st.success("Your data was deleted.")
+        st.success("Your data has been deleted. Upload a resume or use the sample to start a new interview.")
     if "error" in st.session_state:
-        st.error(st.session_state["error"])
+        st.error(web_session.shown(st.session_state["error"], "error"))
     if "result" in st.session_state:
         result_view(st.session_state["result"])
         return

@@ -29,6 +29,7 @@ import browser_recorder  # noqa: E402
 import web_session  # noqa: E402
 
 BRIEF_NAME = "interview_brief.json"
+DASHBOARD_PAGE = "dashboard.py"         # the app's main page on the web (streamlit run dashboard.py)
 
 
 # ---------- non-UI logic (plain functions, tested without Streamlit) ----------
@@ -182,7 +183,21 @@ def recordings_note(lines):
 
 # ---------- the page ----------
 
+def go_to_dashboard_button(label):
+    """Web: back to the dashboard (the app's main page), where a job is chosen."""
+    if st.button(label, type="primary"):
+        try:
+            st.switch_page(DASHBOARD_PAGE)
+        except Exception:                      # this page was started on its own, not inside the dashboard app
+            st.info("Open the dashboard to choose a job.")
+
+
 def no_brief(error):
+    if web_session.is_web():                   # visitors: no file names, no command lines
+        web_session.server_log("no usable interview brief: %s", error)
+        st.info("There is no interview to start yet. Choose a job on the dashboard first.")
+        go_to_dashboard_button("Go to the dashboard")
+        return
     st.error("There is no interview to start yet.\n\n"
              f"{error}\n\n"
              "Choose a job first: in the dashboard (`streamlit run dashboard.py`) click "
@@ -236,7 +251,8 @@ def browser_recording(question):
                 got["answer"], s["recordings_dir"], question["id"]))
         st.rerun()
     if got["error"]:
-        st.warning(f"{md(got['error'], limit=200)} You can answer with audio only below "
+        st.warning(f"{md(web_session.shown(got['error'], 'browser error'), limit=200)} "
+                   "You can answer with audio only below "
                    "(eye contact and posture are then not measured).")
     with st.expander("Camera not working? Answer with audio only", expanded=bool(got["error"])):
         audio = st.audio_input("Record your answer", key=f"audio_{question['id']}")
@@ -311,7 +327,7 @@ def stopped_message(got):
     else:
         st.error("Nothing could be recorded for this question.")
     for problem in device_problems(got["errors"]):
-        st.caption(problem)
+        st.caption(web_session.shown(problem, "recording problem"))
 
 
 def analyse():
@@ -346,7 +362,8 @@ def analyse():
 def results_page():
     s = st.session_state
     if s["analysis_error"]:
-        st.error(f"Your answers could not be analysed. ({s['analysis_error']})")
+        st.error(web_session.shown(f"Your answers could not be analysed. ({s['analysis_error']})",
+                                   "analysis error"))
         interview_again_button()
         return
     results = load_results() or s["results"]     # the saved file is the source of the scorecard
@@ -359,9 +376,9 @@ def results_page():
                  "the microphone and webcam work and are not used by another app, then try again.")
     for q in results["questions"]:
         for problem in device_problems(q["errors"]):
-            st.caption(f"Question {q['id']}: {problem}")
+            st.caption(web_session.shown(f"Question {q['id']}: {problem}", "analysis problem"))
     if s["recordings_note"]:
-        st.caption(s["recordings_note"])
+        st.caption(web_session.shown(s["recordings_note"], "recordings note"))
     if answered:
         scorecard_view(s.get("scorecard"), s.get("scorecard_error"))
         with st.expander("Raw numbers"):
@@ -380,7 +397,8 @@ def scorecard_view(card, error=None):
     Topics, tips and job details can contain text from the job posting: escaped."""
     st.subheader("Your scorecard")
     if not card:
-        st.warning(f"The scorecard could not be built ({md(error or 'no scorecard', limit=300)}). "
+        st.warning(f"The scorecard could not be built "
+                   f"({md(web_session.shown(error or 'no scorecard', 'scorecard error'), limit=300)}). "
                    "The raw numbers are below.")
         return
     o, job = card["overall"], card["job"]
@@ -435,7 +453,7 @@ def scorecard(results):
             for col, (name, value) in zip(st.columns(4), row):
                 col.metric(name, value)
         for problem in device_problems(q.get("errors") or []):
-            st.caption(problem)
+            st.caption(web_session.shown(problem, "analysis problem"))
 
 
 def interview_again_button():
@@ -445,7 +463,16 @@ def interview_again_button():
     if web_session.is_web() and st.button("Delete my data"):
         clear_session(st.session_state)
         web_session.delete_session(st.session_state)   # brief, results, scorecard: all gone
+        st.session_state["data_deleted"] = True
         st.rerun()
+
+
+def data_deleted_page():
+    """Web, right after Delete my data: say so, and offer a new interview."""
+    st.success("Your data has been deleted.")
+    st.markdown("Nothing from your visit is kept on the server. To practise again, choose a job on "
+                "the dashboard.")
+    go_to_dashboard_button("Start a new interview")
 
 
 def main():
@@ -462,8 +489,12 @@ def main():
     try:
         interview = load_interview()
     except BriefError as e:
-        no_brief(e)
+        if web_session.is_web() and st.session_state.get("data_deleted"):
+            data_deleted_page()                # not "no interview yet": they just deleted it
+        else:
+            no_brief(e)
         return
+    st.session_state.pop("data_deleted", None)  # a new brief: a new interview, the note is old
     start_page(interview)
 
 

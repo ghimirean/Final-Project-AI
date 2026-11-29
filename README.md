@@ -1306,6 +1306,16 @@ Without it, local and terminal use behave exactly as before.
   `tests/fixtures/resume_numeric_dates.docx`, a FAKE person. Refresh the demo jobs after a real run
   with `cp output/demo_jobs.json data/demo_jobs.json`.
 
+**What visitors see (web mode only; local wording is unchanged):**
+- **No server paths on the page.** Messages go through `web_session.shown()`, which replaces any
+  absolute path with "[server file]" and logs the full text in the terminal (`[web] INFO ...`). The
+  dashboard doesn't show the "Interview brief for Agent 4" and "Run trace" lines on the web; their
+  paths are logged instead.
+- **No interview yet:** "There is no interview to start yet. Choose a job on the dashboard first." with
+  a **Go to the dashboard** button (no command lines, no file names).
+- **After Delete my data:** "Your data has been deleted." with a **Start a new interview** button back to
+  the dashboard (not the "no interview" message).
+
 **Diagnostics (terminal only, never on the page):** every browser recording is logged with its mime
 type, the browser's blob size, its first characters and first bytes (with the container they show:
 WebM, MP4, WAV, Ogg), and a failed ffmpeg conversion is logged with ffmpeg's full error output, e.g.
@@ -1394,6 +1404,7 @@ see the **Actions** tab on GitHub, or the ✓ / ✗ next to each commit.
 | `tests/test_web_session.py` | Per-visitor folders: web mode only with `INTERVAI_WEB=1`, separate folders per visitor, kept fresh while used, abandoned ones swept after 2 hours (only `session_*`), Delete my data, the dashboard writing into the visitor's folder, two visitors on the interview page never seeing each other's brief, no "keep recordings" on a server, the shared `output/` never used |
 | `tests/test_interview_ui_browser.py` | The web interview page with a fake browser sending real ffmpeg-made recordings: recording in the browser (no server Start/Stop), an answer saved and converted, a full interview to the scorecard with no recordings left, a broken recording reported, camera refused → audio-only answer |
 | `tests/test_deploy.py` | The deploy files: the Dockerfile (python:3.11-slim, ffmpeg, CPU torch, web mode, models at build time, port 7860), no keys in any instruction, `.dockerignore` keeping personal files out, the Space header, the Space Dockerfile matching the repo's, the files the web demo needs being in git |
+| `tests/test_web_polish.py` | The web version as visitors see it: server paths hidden (POSIX, Windows; URLs and fractions kept) and logged in the terminal, no brief/trace paths on the web dashboard but still shown locally, path-free errors, a recording problem with a path, the plain "choose a job first" page with its dashboard button (local wording unchanged), the "Your data has been deleted." page and its Start a new interview button, a new brief after deleting starts a normal interview |
 | `tests/test_scorecard.py` | The scorecard from FAKE results files (no camera, microphone or downloads): every threshold and verdict band, a full interview (scores, job context, saved file, smile not scored), on-topic vs off-topic content with a fake embedding model, intro vs job title and key points, which-way pace tips, fillers/pauses per minute, all-null and half-null results ("not measured", never 0), null fields inside an answer, no embedding model, answers too short to judge (no score, not counted toward pace), results from another brief refused, missing/unreadable files, at most 3 strengths and tips |
 | `tests/test_interview_ui.py` | The interview page with Streamlit `AppTest`, fake devices and fake analysers, in temp folders: no brief, a wrong-version brief, the start page, old results removed on start, the button phases, all questions answered with a scorecard and progress lines, "n/a" for missing values, a failing webcam on one question, nothing analysed (no scorecard), recordings deleted by default and kept with the checkbox, no repeated analysis on a rerun, HTML and a `javascript:` link shown as plain text, Interview again |
 
