@@ -43,3 +43,15 @@ def test_the_files_the_web_demo_needs_are_in_git():
     for path in ("data/demo_jobs.json", "tests/fixtures/resume_numeric_dates.docx",
                  "models/resume_ner/meta.json", "scripts/download_models.py"):
         assert os.path.isfile(os.path.join(ROOT, path)), path
+
+
+def test_space_files_match_the_repo_image():
+    space, repo = read("deploy/huggingface/Dockerfile"), read("Dockerfile")
+    cmd = lambda d: d[d.index("CMD"):]                                  # noqa: E731
+    assert cmd(space) == cmd(repo)                                      # same app, same flags
+    assert "git clone" in space and "INTERVAI_REF=main" in space
+    for needed in ("ffmpeg", "libgl1", "INTERVAI_WEB=1", "download.pytorch.org/whl/cpu",
+                   "scripts/download_models.py", "useradd -m -u 1000 user"):
+        assert needed in space, needed
+    header = lambda text: text.split("---")[1]                         # noqa: E731
+    assert header(read("deploy/huggingface/README.md")) == header(read("README.md"))

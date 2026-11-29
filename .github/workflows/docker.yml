@@ -5,10 +5,10 @@ name: docker
 on:
   push:
     paths: ["Dockerfile", ".dockerignore", "requirements.txt", "scripts/download_models.py",
-            ".github/workflows/docker.yml"]
+            "deploy/huggingface/**", ".github/workflows/docker.yml"]
   pull_request:
     paths: ["Dockerfile", ".dockerignore", "requirements.txt", "scripts/download_models.py",
-            ".github/workflows/docker.yml"]
+            "deploy/huggingface/**", ".github/workflows/docker.yml"]
   workflow_dispatch:
 
 jobs:
@@ -40,4 +40,32 @@ jobs:
             sleep 2
           done
           docker logs app
+          exit 1
+
+  space-image:
+    # The Hugging Face Space's Dockerfile, which clones the code from GitHub:
+    # built here from THIS branch, so it is tested before main is deployed.
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Free disk space (the image is several GB)
+        run: sudo rm -rf /usr/share/dotnet /usr/local/lib/android /opt/ghc /opt/hostedtoolcache/CodeQL
+
+      - name: Build the Space image from this branch
+        run: |
+          docker build -t intervai-space \
+            --build-arg INTERVAI_REF="${{ github.head_ref || github.ref_name }}" deploy/huggingface
+
+      - name: Every model is inside the image
+        run: docker run --rm --network none intervai-space python scripts/download_models.py --check
+
+      - name: The app starts and answers its health check
+        run: |
+          docker run -d --name space -p 7860:7860 intervai-space
+          for i in $(seq 1 60); do
+            if curl -fs http://localhost:7860/_stcore/health; then echo; exit 0; fi
+            sleep 2
+          done
+          docker logs space
           exit 1

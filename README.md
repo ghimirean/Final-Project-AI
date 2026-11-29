@@ -1278,6 +1278,71 @@ An answer's `status` is `scored`, `too short to judge` or `not measured` (with a
 
 ---
 
+## Deploy — INTERVAI on the web (Hugging Face Spaces)
+
+The web version lets anyone open INTERVAI in a browser and take the mock interview with **their own**
+camera and microphone. One switch turns it on: **`INTERVAI_WEB=1`** (the Docker images set it).
+Without it, local and terminal use behave exactly as before.
+
+**What changes in web mode**
+- **Recording in the visitor's browser** (`agents/browser_recorder.py`): a small Streamlit component
+  (`st.components.v2`, inline HTML + JavaScript, no npm build) asks for the camera and microphone and
+  records each answer with the browser's MediaRecorder (Start answering / Stop, at most 120 s, about
+  0.5 Mbit/s video, so a long answer is 5-10 MB). On Stop it is sent to Python, written to the visitor's
+  recordings folder and converted with **ffmpeg** into what Agent 4 already reads: `q<n>.wav` (16 kHz
+  mono) for Whisper and `q<n>.avi` (MJPEG, 15 fps) for MediaPipe. The browser's original (WebM, or MP4
+  on Safari) is deleted right after. The speech and vision analysis are unchanged. If the camera is
+  refused or missing, **Camera not working? Answer with audio only** (`st.audio_input`) records sound
+  only: speech is analysed and eye contact / posture are "not measured". The terminal
+  (`agents/interview_agent.py`) keeps recording on the computer it runs on.
+- **Per-visitor folders** (`agents/web_session.py`): every browser session gets its own temporary
+  folder (`output/` for the run files, brief, results and scorecard; `recordings/`), so visitors never
+  share or overwrite files. The uploaded resume is deleted as soon as Agent 1 has read it, the
+  recordings right after the analysis ("Keep my recordings" is not offered on a server), and the rest
+  when the visitor clicks **Delete my data** or 2 hours after their last click. The pages say so.
+- **Demo without API calls on a fresh server:** Demo mode replays `data/demo_jobs.json`, a saved real
+  JSearch search (Monroe, LA widened to Louisiana; 9 public job postings, no candidate data), when
+  there are no newer saved jobs. **Use the sample resume** (ticked on the web) uses
+  `tests/fixtures/resume_numeric_dates.docx`, a FAKE person. Refresh the demo jobs after a real run
+  with `cp output/demo_jobs.json data/demo_jobs.json`.
+
+**Try web mode on your computer** (Chrome, Edge or Firefox; `localhost` counts as secure, so the camera works):
+```bash
+conda activate intervai_env
+INTERVAI_WEB=1 streamlit run dashboard.py
+```
+
+**The images**
+- `Dockerfile` (repo root): python:3.11-slim + ffmpeg and the libraries OpenCV/MediaPipe need,
+  CPU-only torch, `pip install -r requirements.txt`, then `scripts/download_models.py` downloads and
+  loads every model at build time (Whisper base.en, MiniLM, both MediaPipe models; our NER model is in
+  git), so a visitor never waits for a download. Streamlit runs headless on port 7860 as user 1000.
+  `docker build -t intervai . && docker run -p 7860:7860 intervai`
+- `deploy/huggingface/Dockerfile`: the same image, but it **clones this GitHub repo** instead of
+  copying files. With it, the Space holds only two small files (that Dockerfile and
+  `deploy/huggingface/README.md`, whose header tells the Hub "sdk: docker, app_port: 7860"), so no code,
+  model or binary file is ever pushed to Hugging Face.
+- `.github/workflows/docker.yml` builds **both** images, checks that every model is inside
+  (`download_models.py --check` with no network) and that the app answers its health check.
+- **API keys only from environment variables** (Space secrets): `GROQ_API_KEY`, `RAPIDAPI_KEY`. Neither
+  is needed for Demo or Offline mode. `.dockerignore` keeps `.env`, `output/`, `recordings/`, real
+  resumes and notes out of the image.
+
+**Create the Space** (once)
+1. On huggingface.co: **New** → **Space**. Name `intervai`, **SDK: Docker** (Blank template),
+   hardware **CPU basic (free)**, **Public** (so the professor can open it without an account).
+2. **Files** → **Add file** → **Upload files**: upload `deploy/huggingface/Dockerfile` and
+   `deploy/huggingface/README.md` (replace the Space's own README). Commit. The build starts by itself
+   (about 15-25 minutes the first time; watch **Logs** → **Build**).
+3. **Settings** → **Variables and secrets** → **New secret**: `GROQ_API_KEY` and `RAPIDAPI_KEY` (only
+   for Live mode). Saving a secret restarts the Space.
+4. Open the app at its **direct address** (**⋮** → **Embed this Space** → **Direct URL**, like
+   `https://<owner>-intervai.hf.space`). Use that link, not the huggingface.co page around it: the
+   camera and microphone are asked for by the app's own page.
+5. **New code on main?** **Settings** → **Factory rebuild** (it clones main again).
+
+---
+
 ## Tests
 
 ```bash
@@ -1316,6 +1381,10 @@ see the **Actions** tab on GitHub, or the ✓ / ✗ next to each commit.
 | `tests/test_interview_recorder.py` | `AnswerRecorder` with fake microphone and webcam: both start together, `start()` returns at once and `stop()` returns the paths, files named `q{n}.wav` / `q{n}.avi`, the 120 s limit (and a custom one), recording ending by itself at the limit, one failing device not stopping the other, an unexpected device crash, stop twice / start twice, the "created files" rule (recordings and partial files count, a file that was already there doesn't) |
 | `tests/test_interview_ui_scorecard.py` | The scorecard on the interview page (reuses the fake devices of `test_interview_ui.py`): scores and verdicts shown and `scorecard.json` saved, job match and gaps next to the interview, "not measured" and "too short to judge", a failing scorecard still shows the raw numbers, posting text escaped, old scorecard removed on start |
 | `tests/test_recordings_cleanup.py` | Recordings of a crashed or abandoned interview: the folder is marked while recording and unmarked after the analysis, marked folders deleted at the next start (only `q<n>.wav/.avi`), kept folders and the starting interview never touched, a crash in the analysis then the next run (terminal), kept recordings survive the next run, the interview page cleans up on **Start the interview** |
+| `tests/test_browser_recorder.py` | The browser recorder glue with small real recordings made by ffmpeg (no browser or camera): payload checks (missing, unsupported type, bad base64, empty, too large), WebM and Safari MP4 converted into Agent 4's WAV (16 kHz mono) and MJPEG AVI that Whisper's loader and OpenCV read, the browser's original deleted, audio-only and video-only recordings, a broken recording or missing ffmpeg reported as errors (never raised), the `st.audio_input` fallback, a raw file left by a crash cleaned up next time, the component wrapper |
+| `tests/test_web_session.py` | Per-visitor folders: web mode only with `INTERVAI_WEB=1`, separate folders per visitor, kept fresh while used, abandoned ones swept after 2 hours (only `session_*`), Delete my data, the dashboard writing into the visitor's folder, two visitors on the interview page never seeing each other's brief, no "keep recordings" on a server, the shared `output/` never used |
+| `tests/test_interview_ui_browser.py` | The web interview page with a fake browser sending real ffmpeg-made recordings: recording in the browser (no server Start/Stop), an answer saved and converted, a full interview to the scorecard with no recordings left, a broken recording reported, camera refused → audio-only answer |
+| `tests/test_deploy.py` | The deploy files: the Dockerfile (python:3.11-slim, ffmpeg, CPU torch, web mode, models at build time, port 7860), no keys in any instruction, `.dockerignore` keeping personal files out, the Space header, the Space Dockerfile matching the repo's, the files the web demo needs being in git |
 | `tests/test_scorecard.py` | The scorecard from FAKE results files (no camera, microphone or downloads): every threshold and verdict band, a full interview (scores, job context, saved file, smile not scored), on-topic vs off-topic content with a fake embedding model, intro vs job title and key points, which-way pace tips, fillers/pauses per minute, all-null and half-null results ("not measured", never 0), null fields inside an answer, no embedding model, answers too short to judge (no score, not counted toward pace), results from another brief refused, missing/unreadable files, at most 3 strengths and tips |
 | `tests/test_interview_ui.py` | The interview page with Streamlit `AppTest`, fake devices and fake analysers, in temp folders: no brief, a wrong-version brief, the start page, old results removed on start, the button phases, all questions answered with a scorecard and progress lines, "n/a" for missing values, a failing webcam on one question, nothing analysed (no scorecard), recordings deleted by default and kept with the checkbox, no repeated analysis on a rerun, HTML and a `javascript:` link shown as plain text, Interview again |
 
@@ -1539,6 +1608,11 @@ Real resumes (`data/*.pdf`, `data/*.docx`), `output/`, `recordings/` and the Med
   left before this cleanup existed (no marker) are not cleaned up: delete those by hand.
 - **The tests use fakes only**: the real microphone, webcam, Whisper and MediaPipe are never run by them, so the
   page's real recording and the analysis time (about 10 seconds) were checked by hand, not by the tests.
+- **Web version (Hugging Face, free CPU):** the analysis takes about 10-30 s per answer (2 shared
+  CPUs; two visitors at once take longer), a Space that hasn't been used for a while sleeps and needs a
+  minute or two to wake (open it before a demo), and each answer travels over Streamlit's websocket
+  (5-10 MB for 120 s). The camera and microphone need HTTPS and the app's direct address (an embedding
+  iframe can block them). Live mode on the web spends the same JSearch quota as anywhere else.
 - **One interview at a time on one computer:** every run writes the same `output/interview_results.json`.
 
 **Orchestrator**
