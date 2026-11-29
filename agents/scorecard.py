@@ -399,6 +399,15 @@ def save_scorecard(card, out_dir=OUTPUT_DIR):
     return path
 
 
+def remove_old_scorecard(out_dir=OUTPUT_DIR):
+    """Deletes out_dir/scorecard.json, so it exists only for the latest interview
+    (called when a new interview starts, like Agent 4's remove_old_results)."""
+    try:
+        os.remove(os.path.join(out_dir, SCORECARD_FILENAME))
+    except FileNotFoundError:
+        pass
+
+
 def make_scorecard(results_path, brief_path, out_dir=None):
     """build_scorecard + save_scorecard (next to the results by default)."""
     card = build_scorecard(results_path, brief_path)

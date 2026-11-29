@@ -1148,10 +1148,16 @@ streamlit run interview_ui.py     # or the interview page alone, for the brief a
 4. **Analysis** (Whisper + MediaPipe, about 10 seconds) runs once after **Finish**, with a line per
    answer ("Analysing answer 2 of 5..."). Problems are listed per question in plain words. If no
    answer could be analysed, the page says so and shows no scorecard.
-5. **Scorecard**, read from `output/interview_results.json`: words per minute, filler words, long
-   pauses, eye contact %, upright posture % and smile %, then each question in an expander with its
-   text, the transcript and that answer's numbers. A value that couldn't be measured shows "n/a".
-   **Interview again** goes back to the start page.
+5. **Scorecard** (`agents/scorecard.py`, see "Scorecard" below), built right after the analysis
+   ("Scoring your answers...") and saved to `output/scorecard.json`: the **interview score** next to
+   the **job match** from Agents 1-3 (with the job's gaps), the score and verdict of pace, filler
+   words, long pauses, eye contact and posture (hover for the target; "not measured" when Agent 4
+   couldn't measure it), each answer's content score ("too short to judge" under 10 words), up to 3
+   strengths and 3 tips. If the scorecard can't be built, the page says why and still shows the raw
+   numbers. **Raw numbers** (an expander) has Agent 4's numbers: words per minute, filler words, long
+   pauses, eye contact %, upright posture % and smile %, then each question with its text, the
+   transcript and that answer's numbers ("n/a" when not measured). **Start the interview** also
+   deletes an old `scorecard.json`. **Interview again** goes back to the start page.
 
 **Privacy:** everything stays on this computer: the recordings, Whisper and MediaPipe all run
 locally and nothing is uploaded. **Recordings are deleted after analysis by default**, like
@@ -1291,6 +1297,7 @@ see the **Actions** tab on GitHub, or the ✓ / ✗ next to each commit.
 | `tests/test_interview_results.py` | Overall speech and vision numbers (pace from total words and time, frame-weighted percentages, missing parts), results document shape, atomic save, old results removed |
 | `tests/test_interview_agent.py` | The whole interview with fake devices: live flow, both devices recording at the same time, time limit and Enter to stop, a failing webcam / microphone / Whisper recorded per question, pre-recorded files (partial, `None`, missing file, too many), no stale results, no brief, the command line and its exit codes |
 | `tests/test_interview_recorder.py` | `AnswerRecorder` with fake microphone and webcam: both start together, `start()` returns at once and `stop()` returns the paths, files named `q{n}.wav` / `q{n}.avi`, the 120 s limit (and a custom one), recording ending by itself at the limit, one failing device not stopping the other, an unexpected device crash, stop twice / start twice, the "created files" rule (recordings and partial files count, a file that was already there doesn't) |
+| `tests/test_interview_ui_scorecard.py` | The scorecard on the interview page (reuses the fake devices of `test_interview_ui.py`): scores and verdicts shown and `scorecard.json` saved, job match and gaps next to the interview, "not measured" and "too short to judge", a failing scorecard still shows the raw numbers, posting text escaped, old scorecard removed on start |
 | `tests/test_scorecard.py` | The scorecard from FAKE results files (no camera, microphone or downloads): every threshold and verdict band, a full interview (scores, job context, saved file, smile not scored), on-topic vs off-topic content with a fake embedding model, intro vs job title and key points, which-way pace tips, fillers/pauses per minute, all-null and half-null results ("not measured", never 0), null fields inside an answer, no embedding model, answers too short to judge (no score, not counted toward pace), results from another brief refused, missing/unreadable files, at most 3 strengths and tips |
 | `tests/test_interview_ui.py` | The interview page with Streamlit `AppTest`, fake devices and fake analysers, in temp folders: no brief, a wrong-version brief, the start page, old results removed on start, the button phases, all questions answered with a scorecard and progress lines, "n/a" for missing values, a failing webcam on one question, nothing analysed (no scorecard), recordings deleted by default and kept with the checkbox, no repeated analysis on a rerun, HTML and a `javascript:` link shown as plain text, Interview again |
 

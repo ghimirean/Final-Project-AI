@@ -105,8 +105,13 @@ def results_file(env):
         return json.load(f)
 
 
+def raw(at):
+    """The "Raw numbers" expander (below the scorecard from agents/scorecard.py)."""
+    return next(e for e in at.expander if e.label == "Raw numbers")
+
+
 def metrics(at):
-    return {m.label: m.value for m in at.metric[:6]}
+    return {m.label: m.value for m in raw(at).metric[:6]}
 
 
 # ---------- the start page ----------
@@ -166,7 +171,9 @@ def test_all_questions_answered_gives_a_scorecard(env):
     assert [m.value for m in at.markdown if m.value.startswith("Analysing answer")] == \
         [f"Analysing answer {n} of {total}..." for n in range(1, total + 1)]
     assert metrics(at)["Words per minute"] == "150" and metrics(at)["Eye contact"] == "70%"
-    assert [e.label for e in at.expander] == [f"Question {n}" for n in range(1, total + 1)]
+    assert [e.label for e in at.expander] == ["Raw numbers"]
+    assert [m.value for m in raw(at).markdown if m.value.startswith("**Question")] == \
+        [f"**Question {n}**" for n in range(1, total + 1)]
     assert results_file(env)["overall"]["questions_answered"] == total
     assert any("not a trained classifier" in c.value for c in at.caption)
 
