@@ -27,6 +27,7 @@ it), otherwise the one bundled with the imageio-ffmpeg package.
 """
 import base64
 import binascii
+import logging
 import os
 import shutil
 import subprocess
@@ -47,6 +48,30 @@ EXTENSIONS = {"video/webm": "webm", "video/mp4": "mp4", "video/quicktime": "mov"
 
 class BrowserRecordingError(Exception):
     """The recording can't be used at all (bad data, no ffmpeg)."""
+
+
+# Diagnostics go to the terminal (stderr), never to the page: the size, type and first
+# bytes of every recording, and ffmpeg's full error output when a conversion fails.
+log = logging.getLogger("intervai.browser_recorder")
+if not log.handlers:
+    _handler = logging.StreamHandler()
+    _handler.setFormatter(logging.Formatter("%(asctime)s [browser recorder] %(levelname)s %(message)s"))
+    log.addHandler(_handler)
+    log.setLevel(logging.INFO)
+    log.propagate = False
+
+
+def container_of(data):
+    """What the first bytes say the file is (WebM/Matroska, MP4, WAV, Ogg) or 'unknown'."""
+    if data[:4] == b"\x1a\x45\xdf\xa3":
+        return "webm/matroska"
+    if data[4:8] == b"ftyp":
+        return "mp4"
+    if data[:4] == b"RIFF" and data[8:12] == b"WAVE":
+        return "wav"
+    if data[:4] == b"OggS":
+        return "ogg"
+    return "unknown"
 
 
 # ---------- ffmpeg ----------
@@ -74,6 +99,8 @@ def _run_ffmpeg(args):
     except OSError as e:
         return f"ffmpeg could not run ({type(e).__name__})"
     if done.returncode != 0:
+        log.warning("ffmpeg failed (exit code %s) for %s:\n%s", done.returncode, " ".join(args),
+                    (done.stderr or "").strip() or "(no output)")
         lines = [line for line in (done.stderr or "").strip().splitlines() if line.strip()]
         return lines[-1][:200] if lines else f"ffmpeg failed (exit code {done.returncode})"
     return None
@@ -97,23 +124,56 @@ def to_avi(source, avi_path):
 
 # ---------- browser data -> files ----------
 
+BASE64_MARKER = ";base64,"
+
+
+def base64_part(text):
+    """The base64 data in what the browser sent. The component sends the browser's data
+    URL as it is ("data:video/webm;codecs=vp8,opus;base64,GkXf..."). It must be cut at
+    ";base64,", never at the first comma: Chrome's mime type has a comma in it
+    ("codecs=vp8,opus"), and cutting there left "opus;base64,..." (the bug fixed here).
+    A plain base64 string (no prefix) is also accepted."""
+    at = text.find(BASE64_MARKER)
+    if at >= 0:
+        return text[at + len(BASE64_MARKER):]
+    if text.startswith("data:"):
+        raise BrowserRecordingError("the browser's recording was not base64-encoded")
+    return text
+
+
 def decode_payload(payload):
-    """The component's {"data": base64, "mime": ..., "seconds": ...} -> (bytes, extension).
-    Raises BrowserRecordingError for anything that isn't a usable recording."""
+    """The component's {"data": data URL or base64, "mime": ..., "seconds": ..., "size": ...}
+    -> (bytes, extension). Raises BrowserRecordingError, saying what is wrong, for
+    anything that isn't a usable recording."""
     if not isinstance(payload, dict) or not isinstance(payload.get("data"), str):
         raise BrowserRecordingError("the browser sent no recording")
-    mime = str(payload.get("mime") or "").split(";")[0].strip().lower()
-    if mime not in EXTENSIONS:
-        raise BrowserRecordingError(f"unsupported recording type {mime or 'unknown'!r}")
+    raw_mime = str(payload.get("mime") or "")
+    if not raw_mime and payload["data"].startswith("data:"):
+        raw_mime = payload["data"][5:].split(BASE64_MARKER)[0]           # the data URL's own type
+    mime = raw_mime.split(";")[0].strip().lower()
     text = payload["data"]
+    log.info("recording received: mime=%r, browser blob size=%s bytes, %d characters, starts with %r",
+             raw_mime, payload.get("size"), len(text), text[:60])
+    if mime not in EXTENSIONS:
+        raise BrowserRecordingError(f"the browser recorded an unsupported type ({mime or 'unknown'}); "
+                                    "use a recent Chrome, Edge, Firefox or Safari")
+    text = base64_part(text)
     if len(text) > MAX_RECORDING_BYTES * 4 // 3 + 4:
-        raise BrowserRecordingError("the recording is too large")
+        raise BrowserRecordingError(f"the recording is too large (over {MAX_RECORDING_BYTES // 2**20} MB)")
     try:
         data = base64.b64decode(text, validate=True)
-    except (binascii.Error, ValueError):
-        raise BrowserRecordingError("the recording could not be decoded") from None
+    except (binascii.Error, ValueError) as e:
+        log.warning("recording is not valid base64 (%s); it starts with %r", e, text[:60])
+        raise BrowserRecordingError("the browser's recording arrived damaged (not valid base64 data)") \
+            from None
     if not data:
-        raise BrowserRecordingError("the recording is empty")
+        raise BrowserRecordingError("the browser sent an empty recording (0 bytes)")
+    if isinstance(payload.get("size"), int) and payload["size"] != len(data):
+        log.warning("recording size mismatch: the browser had %d bytes, %d arrived", payload["size"], len(data))
+    log.info("recording decoded: %d bytes, first bytes %s (%s)", len(data), data[:16].hex(" "),
+             container_of(data))
+    if container_of(data) == "unknown":
+        log.warning("the recording does not start like a WebM, MP4, WAV or Ogg file")
     return data, EXTENSIONS[mime]
 
 
@@ -256,12 +316,18 @@ export default function(component) {
       const seconds = (Date.now() - started) / 1000;
       stopTracks();
       const blob = new Blob(chunks, { type: recorder.mimeType || mimeType || 'video/webm' });
+      if (!blob.size) {
+        fail('The browser recorded nothing (0 bytes). Close other apps using the camera, then try again.');
+        return;
+      }
       say('Sending your answer (' + Math.round(blob.size / 1024) + ' KB)...');
       const reader = new FileReader();
-      reader.onloadend = () => {
-        const text = String(reader.result || '');
-        setTriggerValue('answer', { data: text.slice(text.indexOf(',') + 1),
-                                    mime: blob.type, seconds: seconds });
+      reader.onerror = () => fail('The browser could not read its own recording. Please try again.');
+      reader.onload = () => {
+        // The WHOLE data URL ("data:video/webm;codecs=vp8,opus;base64,..."): Python cuts it at
+        // ";base64,". Never cut at the first comma: the mime type itself can contain one.
+        setTriggerValue('answer', { data: String(reader.result || ''), mime: blob.type,
+                                    seconds: seconds, size: blob.size });
       };
       reader.readAsDataURL(blob);
     };

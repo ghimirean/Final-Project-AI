@@ -51,10 +51,11 @@ def rec(tmp_path):
 @pytest.mark.parametrize("bad, message", [
     (None, "no recording"),
     ({"mime": "video/webm"}, "no recording"),
-    ({"data": "AAAA", "mime": "image/png"}, "unsupported recording type"),
-    ({"data": "AAAA", "mime": ""}, "unsupported recording type"),
-    ({"data": "not base64!!", "mime": "video/webm"}, "could not be decoded"),
-    ({"data": "", "mime": "video/webm"}, "empty"),
+    ({"data": "AAAA", "mime": "image/png"}, "unsupported type"),
+    ({"data": "AAAA", "mime": ""}, "unsupported type"),
+    ({"data": "not base64!!", "mime": "video/webm"}, "arrived damaged"),
+    ({"data": "", "mime": "video/webm"}, "empty recording \\(0 bytes\\)"),
+    ({"data": "data:video/webm,GkXf", "mime": "video/webm"}, "not base64-encoded"),
 ])
 def test_bad_payloads_are_refused(bad, message):
     with pytest.raises(br.BrowserRecordingError, match=message):
@@ -123,7 +124,8 @@ def test_broken_recording_is_reported_not_raised(rec):
 def test_bad_payload_is_reported_like_a_failing_device(rec):
     got = br.save_browser_answer({"data": "", "mime": "video/webm"}, rec, 1)
     assert got == {"audio": None, "video": None, "created": [],
-                   "errors": ["speech: the recording is empty", "vision: the recording is empty"]}
+                   "errors": ["speech: the browser sent an empty recording (0 bytes)",
+                              "vision: the browser sent an empty recording (0 bytes)"]}
 
 
 def test_no_ffmpeg_is_reported_not_raised(media_dir, rec, monkeypatch):
@@ -187,3 +189,96 @@ def test_record_in_browser_returns_the_answer_or_error(monkeypatch):
     got = br.record_in_browser("answer_2", max_seconds=90)
     assert got == {"answer": {"data": "AAAA", "mime": "video/webm"}, "error": None}
     assert calls[0]["key"] == "answer_2" and calls[0]["data"] == {"max_seconds": 90}
+
+
+
+# ---------- the Chrome/Brave bug: a data URL whose mime type contains a comma ----------
+# A REAL recording made by Chrome's MediaRecorder (Chrome's fake camera and microphone:
+# a test pattern and a beep, no person), exactly as the browser hands it over.
+CHROME_WEBM = os.path.join(os.path.dirname(os.path.abspath(__file__)), "fixtures", "browser",
+                           "chrome_mediarecorder.webm")
+CHROME_MIME = "video/webm;codecs=vp8,opus"
+
+
+def chrome_data_url():
+    """What FileReader.readAsDataURL(blob) gives in Chrome and Brave."""
+    with open(CHROME_WEBM, "rb") as f:
+        return f"data:{CHROME_MIME};base64,{base64.b64encode(f.read()).decode()}"
+
+
+def test_chrome_recording_with_codecs_comma_is_saved(rec):
+    url = chrome_data_url()
+    assert url.startswith("data:video/webm;codecs=vp8,opus;base64,GkXf")     # the comma that broke it
+    got = br.save_browser_answer({"data": url, "mime": CHROME_MIME, "seconds": 3.6,
+                                  "size": os.path.getsize(CHROME_WEBM)}, rec, 1)
+    assert got["errors"] == []
+    assert len(interview_speech.load_audio(got["audio"])) > 3 * 16000         # about 3.6 s of sound
+    video = cv2.VideoCapture(got["video"])
+    assert video.isOpened() and video.get(cv2.CAP_PROP_FRAME_COUNT) >= 40     # 3.6 s at 15 fps
+    video.release()
+
+
+def test_the_old_first_comma_cut_is_recovered_too(rec):
+    # what the old JavaScript sent (cut at the first comma): "opus;base64,GkXf..."
+    url = chrome_data_url()
+    broken = url[url.index(",") + 1:]
+    assert broken.startswith("opus;base64,")
+    data, ext = br.decode_payload({"data": broken, "mime": CHROME_MIME})
+    assert ext == "webm" and data[:4] == b"\x1a\x45\xdf\xa3"
+
+
+def test_mime_is_read_from_the_data_url_when_missing():
+    data, ext = br.decode_payload({"data": chrome_data_url()})
+    assert ext == "webm" and br.container_of(data) == "webm/matroska"
+
+
+def test_plain_base64_still_works():
+    with open(CHROME_WEBM, "rb") as f:
+        raw = f.read()
+    data, _ = br.decode_payload({"data": base64.b64encode(raw).decode(), "mime": "video/webm"})
+    assert data == raw
+
+
+@pytest.mark.parametrize("head, kind", [(b"\x1a\x45\xdf\xa3abcd", "webm/matroska"),
+                                        (b"\x00\x00\x00\x18ftypmp42", "mp4"),
+                                        (b"RIFF\x00\x00\x00\x00WAVEfmt ", "wav"), (b"OggS\x00", "ogg"),
+                                        (b"hello world!", "unknown")])
+def test_container_is_recognised_from_the_first_bytes(head, kind):
+    assert br.container_of(head) == kind
+
+
+def test_javascript_sends_the_whole_data_url():
+    assert "indexOf(',')" not in br.JS                      # the bug: cutting at the first comma
+    assert "data: String(reader.result" in br.JS and "size: blob.size" in br.JS
+    assert "if (!blob.size)" in br.JS and "reader.onerror" in br.JS   # empty or unreadable: a clear error
+
+
+# ---------- diagnostics in the terminal ----------
+
+@pytest.fixture
+def terminal_log():
+    import logging
+    records = []
+
+    class Keep(logging.Handler):
+        def emit(self, record):
+            records.append(record.getMessage())
+    handler = Keep()
+    br.log.addHandler(handler)
+    yield records
+    br.log.removeHandler(handler)
+
+
+def test_each_recording_is_logged_with_size_type_and_first_bytes(rec, terminal_log):
+    br.save_browser_answer({"data": chrome_data_url(), "mime": CHROME_MIME, "size": 135167}, rec, 1)
+    text = "\n".join(terminal_log)
+    assert "mime='video/webm;codecs=vp8,opus'" in text and "browser blob size=135167 bytes" in text
+    assert "1a 45 df a3" in text and "(webm/matroska)" in text
+
+
+def test_damaged_data_and_ffmpeg_errors_are_logged_in_full(rec, terminal_log):
+    br.save_browser_answer({"data": "opus;base64,!!!", "mime": "video/webm"}, rec, 1)
+    br.save_browser_answer({"data": base64.b64encode(b"not a video").decode(), "mime": "video/webm"}, rec, 2)
+    text = "\n".join(terminal_log)
+    assert "not valid base64" in text
+    assert "ffmpeg failed" in text and "Invalid data found" in text           # ffmpeg's own words
