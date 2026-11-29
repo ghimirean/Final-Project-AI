@@ -133,3 +133,12 @@ def test_web_interview_never_keeps_recordings(env, web):
 def test_the_shared_output_folder_is_never_used_on_the_web(env, web):
     at, out = visitor_with_brief(web)
     assert out.startswith(str(web)) and not os.listdir(env["out"])
+
+
+
+def test_the_files_the_web_demo_needs_are_in_git():
+    # a fresh clone on the demo laptop must have everything Demo mode and the sample need
+    root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+    for path in ("data/demo_jobs.json", "tests/fixtures/resume_numeric_dates.docx",
+                 "models/resume_ner/meta.json", "scripts/download_models.py"):
+        assert os.path.isfile(os.path.join(root, path)), path

@@ -33,7 +33,7 @@ SESSION_TTL_SECONDS = 2 * 60 * 60          # unused for 2 hours: the visitor has
 
 
 def is_web():
-    """True when INTERVAI runs as a public web app (the Docker image sets INTERVAI_WEB=1)."""
+    """True when INTERVAI runs as a public web app (INTERVAI_WEB=1 streamlit run dashboard.py)."""
     return os.environ.get(WEB_ENV) == "1"
 
 
