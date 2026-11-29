@@ -117,3 +117,80 @@ def test_web_recording_problem_shows_no_paths(browser, monkeypatch):
     problems = [c.value for c in at.caption if c.value.startswith(("Speech", "Video"))]
     assert problems == ["Speech (microphone): [server file] Invalid data found",
                         "Video (webcam): [server file] Invalid data found"]
+
+
+# ---------- "no interview yet" on the web ----------
+
+def test_web_no_brief_says_choose_a_job_with_a_button(web, terminal_log):
+    at = AppTest.from_file(INTERVIEW_APP, default_timeout=60).run()
+    assert [i.value for i in at.info] == ["There is no interview to start yet. Choose a job on the "
+                                          "dashboard first."]
+    assert not at.error
+    text = page_text(at)
+    for cli in ("streamlit run", "orchestrator", "reload this page", ".json", "/"):
+        assert cli not in text, cli
+    assert [b.label for b in at.button] == ["Go to the dashboard"]
+    assert any("no usable interview brief" in r for r in terminal_log)
+
+
+def test_local_no_brief_wording_is_unchanged(env, monkeypatch):
+    monkeypatch.delenv("INTERVAI_WEB", raising=False)
+    at = AppTest.from_file(INTERVIEW_APP, default_timeout=60).run()
+    error = at.error[0].value
+    assert error.startswith("There is no interview to start yet.")
+    assert "`streamlit run dashboard.py`" in error and "run the orchestrator" in error
+    assert not [b for b in at.button if b.label == "Go to the dashboard"]
+
+
+def test_go_to_the_dashboard_button_opens_the_dashboard(web, monkeypatch):
+    opened = []
+    monkeypatch.setattr(streamlit, "switch_page", lambda page: opened.append(page))
+    at = AppTest.from_file(INTERVIEW_APP, default_timeout=60).run()
+    next(b for b in at.button if b.label == "Go to the dashboard").click().run()
+    assert opened == ["dashboard.py"]
+
+
+# ---------- after "Delete my data" ----------
+
+def finished_web_interview(browser):
+    from test_interview_ui_browser import answer_all_in_browser
+    return answer_all_in_browser(open_page(), browser)
+
+
+def test_delete_my_data_shows_deleted_and_a_new_interview_button(browser):
+    at = finished_web_interview(browser)
+    root = at.session_state[ws.SESSION_KEY]["root"]
+    next(b for b in at.button if b.label == "Delete my data").click().run()
+    assert not os.path.exists(root)
+    assert [s.value for s in at.success] == ["Your data has been deleted."]
+    assert not at.error                                         # not the "no interview brief" error
+    assert "no interview to start yet" not in page_text(at).lower()
+    assert [b.label for b in at.button] == ["Start a new interview"]
+    at.run()                                                    # still the same page on a rerun
+    assert [s.value for s in at.success] == ["Your data has been deleted."]
+
+
+def test_start_a_new_interview_goes_to_the_dashboard(browser, monkeypatch):
+    opened = []
+    monkeypatch.setattr(streamlit, "switch_page", lambda page: opened.append(page))
+    at = finished_web_interview(browser)
+    next(b for b in at.button if b.label == "Delete my data").click().run()
+    next(b for b in at.button if b.label == "Start a new interview").click().run()
+    assert opened == ["dashboard.py"]
+
+
+def test_a_new_brief_after_deleting_starts_a_normal_interview(browser):
+    at = finished_web_interview(browser)
+    next(b for b in at.button if b.label == "Delete my data").click().run()
+    at.run()                                                    # the next page run makes a new folder
+    out = at.session_state[ws.SESSION_KEY]["output"]
+    with open(os.path.join(out, "interview_brief.json"), "w", encoding="utf-8") as f:
+        json.dump(BRIEF, f)                                     # the dashboard wrote a new brief
+    at.run()
+    assert any(b.label == "Start the interview" for b in at.button)
+    assert "data_deleted" not in at.session_state
+
+
+def test_dashboard_delete_message(web):
+    at = dashboard_with(deleted_note=True)
+    assert any(s.value.startswith("Your data has been deleted.") for s in at.success)

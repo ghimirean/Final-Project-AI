@@ -456,7 +456,7 @@ def main():
         find_jobs(upload, location, mode, max_steps)
 
     if st.session_state.pop("deleted_note", False):
-        st.success("Your data was deleted.")
+        st.success("Your data has been deleted. Upload a resume or use the sample to start a new interview.")
     if "error" in st.session_state:
         st.error(web_session.shown(st.session_state["error"], "error"))
     if "result" in st.session_state:

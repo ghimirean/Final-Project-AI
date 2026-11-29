@@ -29,6 +29,7 @@ import browser_recorder  # noqa: E402
 import web_session  # noqa: E402
 
 BRIEF_NAME = "interview_brief.json"
+DASHBOARD_PAGE = "dashboard.py"         # the app's main page on the web (streamlit run dashboard.py)
 
 
 # ---------- non-UI logic (plain functions, tested without Streamlit) ----------
@@ -182,7 +183,21 @@ def recordings_note(lines):
 
 # ---------- the page ----------
 
+def go_to_dashboard_button(label):
+    """Web: back to the dashboard (the app's main page), where a job is chosen."""
+    if st.button(label, type="primary"):
+        try:
+            st.switch_page(DASHBOARD_PAGE)
+        except Exception:                      # this page was started on its own, not inside the dashboard app
+            st.info("Open the dashboard to choose a job.")
+
+
 def no_brief(error):
+    if web_session.is_web():                   # visitors: no file names, no command lines
+        web_session.server_log("no usable interview brief: %s", error)
+        st.info("There is no interview to start yet. Choose a job on the dashboard first.")
+        go_to_dashboard_button("Go to the dashboard")
+        return
     st.error("There is no interview to start yet.\n\n"
              f"{error}\n\n"
              "Choose a job first: in the dashboard (`streamlit run dashboard.py`) click "
@@ -448,7 +463,16 @@ def interview_again_button():
     if web_session.is_web() and st.button("Delete my data"):
         clear_session(st.session_state)
         web_session.delete_session(st.session_state)   # brief, results, scorecard: all gone
+        st.session_state["data_deleted"] = True
         st.rerun()
+
+
+def data_deleted_page():
+    """Web, right after Delete my data: say so, and offer a new interview."""
+    st.success("Your data has been deleted.")
+    st.markdown("Nothing from your visit is kept on the server. To practise again, choose a job on "
+                "the dashboard.")
+    go_to_dashboard_button("Start a new interview")
 
 
 def main():
@@ -465,8 +489,12 @@ def main():
     try:
         interview = load_interview()
     except BriefError as e:
-        no_brief(e)
+        if web_session.is_web() and st.session_state.get("data_deleted"):
+            data_deleted_page()                # not "no interview yet": they just deleted it
+        else:
+            no_brief(e)
         return
+    st.session_state.pop("data_deleted", None)  # a new brief: a new interview, the note is old
     start_page(interview)
 
 
