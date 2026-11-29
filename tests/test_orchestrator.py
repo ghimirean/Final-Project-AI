@@ -506,7 +506,8 @@ def test_demo_picks_the_newer_of_snapshot_and_cache(tmp_path):
     assert trace_of(result)[1]["details"]["original_location"] == "Monroe, LA"
 
 
-def test_demo_without_saved_jobs_uses_fixture_jobs_with_a_warning(tmp_path, agent2_llm, capsys):
+def test_demo_without_saved_jobs_uses_fixture_jobs_with_a_warning(tmp_path, agent2_llm, capsys, monkeypatch):
+    monkeypatch.setattr(orchestrator, "DEMO_JOBS_FILE", str(tmp_path / "no_committed_jobs.json"))
     provider = CachedProvider(str(tmp_path / "missing.json"))
     result = run(tmp_path, provider=provider, demo=True)
     assert result["jobs_source"] == "fixture" and provider.calls == 0 and agent2_llm == []
@@ -535,3 +536,32 @@ def test_terminal_choose_then_quit_leaves_no_brief(tmp_path):
     assert second["selected"] is None and second["handoff"] is None
     assert not brief.exists()
     assert [s["agent"].split(":")[0] for s in trace_of(second)][-1] == "Human in the loop"
+
+
+# ---------- Demo mode on a fresh server: the committed data/demo_jobs.json ----------
+
+def test_fresh_server_demo_replays_the_committed_real_jobs(tmp_path, agent2_llm):
+    provider = CachedProvider(str(tmp_path / "no_cache.json"))        # nothing saved on this computer
+    result = run(tmp_path, provider=provider, demo=True)
+    assert result["jobs_source"] == "demo replay" and provider.calls == 0 and agent2_llm == []
+    committed = json.load(open(orchestrator.DEMO_JOBS_FILE, encoding="utf-8"))
+    assert {r["id"] for r in result["ranked_jobs"]} == {j["id"] for j in committed["jobs"]}
+    details = trace_of(result)[1]["details"]
+    assert details["replayed_from"].startswith("data/demo_jobs.json")
+    assert details["original_location"] == "Monroe, LA"
+
+
+def test_saved_local_jobs_win_over_the_committed_ones(tmp_path):
+    cache = str(tmp_path / "cache.json")
+    write_cache(cache, {"q": (1000.0, [{"id": "c1", "title": "Local Job", "company": "A",
+                                        "location": "", "url": "", "description": "SQL."}])})
+    result = run(tmp_path, provider=CachedProvider(cache), demo=True)
+    assert [r["id"] for r in result["ranked_jobs"]] == ["jsearch-c1"]
+
+
+def test_committed_demo_jobs_have_no_candidate_data():
+    text = open(orchestrator.DEMO_JOBS_FILE, encoding="utf-8").read()
+    committed = json.loads(text)
+    assert len(committed["jobs"]) >= 5
+    assert all(set(j) == {"id", "title", "company", "location", "url", "description"} for j in committed["jobs"])
+    assert "candidate" not in committed and "profile" not in committed

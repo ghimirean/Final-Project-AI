@@ -38,6 +38,9 @@ MODES = {
     "live": "Live: search JSearch now (spends requests)",
 }
 LIVE_DEFAULT_STEPS = 1
+# A FAKE person's resume from the test fixtures, so a visitor can try INTERVAI
+# without uploading their own. Never a real resume.
+SAMPLE_RESUME = os.path.join(ROOT, "tests", "fixtures", "resume_numeric_dates.docx")
 CUSTOM = "custom"          # the choice value for "a role that isn't in the list"
 INTERVIEW_PAGE = "pages/interview.py"   # the mock interview (interview_ui.py), opened after Confirm
 
@@ -387,17 +390,31 @@ def result_view(summary):
             st.session_state.pop(key, None)
         st.rerun()
 
+class SampleResume:
+    """The sample resume, shaped like an uploaded file (name + getvalue)."""
+    name = os.path.basename(SAMPLE_RESUME)
+
+    def getvalue(self):
+        with open(SAMPLE_RESUME, "rb") as f:
+            return f.read()
+
+
 def sidebar():
     """The inputs. Returns (uploaded file, location, mode, max_steps, pressed)."""
     with st.sidebar:
         st.header("1. Your resume")
-        upload = st.file_uploader("Resume (PDF or DOCX)", type=list(ALLOWED_TYPES),
-                                  key=f"resume_{st.session_state.get('upload_key', 0)}")
+        use_sample = st.checkbox("Use the sample resume (a fake person, a software engineering intern)",
+                                 value=web_session.is_web(), key="use_sample")
+        upload = None if use_sample else st.file_uploader(
+            "Resume (PDF or DOCX)", type=list(ALLOWED_TYPES),
+            key=f"resume_{st.session_state.get('upload_key', 0)}")
+        if use_sample:
+            upload = SampleResume()
         st.caption("Your resume is only kept in memory: the temporary copy is deleted "
                    "as soon as it has been read, and everything is cleared once you "
                    "confirm or quit.")
         location = st.text_input("Location (optional)", placeholder="e.g. Monroe, LA or Remote")
-        mode = st.radio("Mode", list(MODES), format_func=MODES.get, index=0)
+        mode = st.radio("Mode", list(MODES), format_func=MODES.get, index=0)   # Demo first: no API calls
         max_steps = LIVE_DEFAULT_STEPS
         if mode == "live":
             st.warning("Live mode spends JSearch requests (free plan: about 200 a month). "

@@ -410,3 +410,30 @@ def test_quit_does_not_offer_the_interview(app_env):
     at = find_jobs(new_app())
     button(at, QUIT).click().run()
     assert all(b.label != "Go to the mock interview" for b in at.button)
+
+
+# ---------- the sample resume (a FAKE person from tests/fixtures) ----------
+
+def test_sample_resume_is_a_fake_fixture():
+    assert dashboard.SAMPLE_RESUME.startswith(os.path.join(dashboard.ROOT, "tests", "fixtures"))
+    sample = dashboard.SampleResume()
+    assert sample.name == "resume_numeric_dates.docx" and sample.getvalue()[:2] == b"PK"   # a .docx
+
+
+def test_sample_resume_runs_through_agents_1_to_3_in_demo_mode(tmp_path, monkeypatch):
+    monkeypatch.setenv("INTERVAI_OUTPUT_DIR", str(tmp_path / "out"))
+    sample = dashboard.SampleResume()
+    state = dashboard.run_agents(sample.name, sample.getvalue(), "", "demo")
+    assert state["jobs_source"] == "demo replay" and state["ranked_jobs"]
+    assert "Java" in state["profile"]["skills"]
+
+
+def test_web_page_offers_the_sample_resume_and_demo_mode(monkeypatch, tmp_path):
+    monkeypatch.setenv("INTERVAI_WEB", "1")
+    monkeypatch.setenv("INTERVAI_SESSIONS_DIR", str(tmp_path / "sessions"))
+    at = AppTest.from_file(APP, default_timeout=120).run()
+    assert at.checkbox(key="use_sample").value is True                 # ticked on the web
+    find = next(b for b in at.button if b.label == "Find jobs")
+    assert not find.disabled                                           # works without an upload
+    assert at.radio[0].value == "demo"
+    assert any("Delete my data" in c.value for c in at.caption)

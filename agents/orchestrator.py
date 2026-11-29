@@ -57,6 +57,9 @@ from resume_parser import NER_CONFIG, URL_PATTERN, parse_resume_ner
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 OUTPUT_DIR = os.path.join(ROOT, "output")
 FIXTURE_JOBS = os.path.join(ROOT, "tests", "fixtures", "jobs.json")
+# A saved real search, committed to git, so Demo mode works on a fresh server
+# (no output/ yet). Refresh it by copying output/demo_jobs.json after a real run.
+DEMO_JOBS_FILE = os.path.join(ROOT, "data", "demo_jobs.json")
 TOP_N = 5                      # jobs shown to the user to choose from
 
 # What each stage is, for the trace (and the report)
@@ -144,7 +147,8 @@ def _read_json(path):
 
 def load_demo_jobs(out_dir, cache_path):
     """The most recent real jobs: output/demo_jobs.json or the newest JSearch
-    cache entry (its 24-hour limit is ignored here), whichever is newer.
+    cache entry (its 24-hour limit is ignored here), whichever is newer. If
+    neither exists (a fresh server), the committed data/demo_jobs.json.
     Returns (jobs, info) or (None, None) if there are no real jobs saved."""
     options = []
     snapshot = _read_json(os.path.join(out_dir, "demo_jobs.json"))
@@ -163,6 +167,13 @@ def load_demo_jobs(out_dir, cache_path):
             jobs = [j for j in (normalize_job(r, JSearchProvider.name) for r in raw) if j]
             options.append((saved, jobs, {"replayed_from": "output/jsearch_cache.json",
                                           "original_query": query, "searches": []}))
+    if not options:
+        committed = _read_json(DEMO_JOBS_FILE)
+        if isinstance(committed, dict) and committed.get("jobs"):
+            options.append((committed.get("time") or 0, committed["jobs"], {
+                "replayed_from": "data/demo_jobs.json (a saved real search, in git)",
+                "original_location": committed.get("location"),
+                "searches": committed.get("searches", [])}))
     if not options:
         return None, None
     saved, jobs, info = max(options, key=lambda o: o[0])
