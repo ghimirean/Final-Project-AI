@@ -24,8 +24,9 @@ def test_dockerfile_is_the_web_app_on_port_7860():
 
 
 def test_no_keys_or_personal_files_in_the_image():
-    d = read("Dockerfile")
-    assert not re.search(r"(?i)(GROQ|RAPIDAPI|GEMINI)_API_KEY\s*=", d.split("CMD")[0].replace("-e ", ""))
+    # no Dockerfile instruction (ENV, ARG, RUN ...) may set a key; comments may show usage
+    instructions = [line for line in read("Dockerfile").splitlines() if not line.lstrip().startswith("#")]
+    assert not any(re.search(r"(?i)(GROQ|RAPIDAPI|GEMINI)_API_KEY", line) for line in instructions)
     ignore = read(".dockerignore").splitlines()
     for pattern in (".env", "output/", "recordings/", "data/*.pdf", "data/*.docx", "CLAUDE.md"):
         assert pattern in ignore
